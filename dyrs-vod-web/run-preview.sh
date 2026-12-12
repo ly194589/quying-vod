@@ -18,4 +18,5 @@ exec env -i \
   PORT="$PORT" \
   REQUIRE_CARD="$REQUIRE_CARD" \
   NODE_ENV="development" \
+  SCHEDULED_COLLECT="0" \
   node "$SCRIPT_DIR/server.mjs"

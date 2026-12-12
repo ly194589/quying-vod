@@ -103,6 +103,8 @@
 - `LIVE_PL_STALE_TTL_MS`：清单缓存过期后仍可回退服务的时长，默认 60000；上游失败时用最近一份成功清单续播，避免一次抖动整条线路显示不可播
 - `LIVE_SEG_CACHE_TTL_MS`：直播分片（`/live-seg`）内存缓存时长，默认 60000；切台/重试/重连重复请求命中
 - `LIVE_SEG_CACHE_MAX_ITEM` / `LIVE_SEG_CACHE_MAX_BYTES`：分片缓存单片与总字节上限，默认 8MB / 64MB，超出按写入序淘汰（1080p 分片常见 2-4MB，单片上限需覆盖）
+- `SCHEDULED_COLLECT`：Node 长驻实例的定时采集开关，默认 `1`；`0` 关闭（预览脚本已设 0）。`SCHEDULED_COLLECT_INTERVAL_MS` 默认 600000（10 分钟）、`SCHEDULED_COLLECT_PAGES` 默认 2（上限 6），与 Workers 的 `*/10 * * * *` cron 对齐
+- `COLLECT_TOKEN`：驱动 `/api/admin/collect` 的采集密钥（与后台「采集密钥」等价），供外部定时任务在无管理员凭据时使用
 - `PORT`：本地监听端口，默认 8000（Worker 不使用）
 - `PAY_KEY`：支付系统签名密钥（必填），需与支付系统后台 `key` 一致；缺失时下单与回调签名均会失败。
 - `PAY_BASE`：支付系统 Base URL，默认 `https://mpay.loyin.de5.net`。
@@ -168,8 +170,15 @@
 ### 片源与节目落地（平台侧全量采集）
 - 上游抓到的片源写 `vods`（列表元数据 + `detail_ready` 标记是否已含剧集/播放线路）、查询快照写 `queries`；直播节目写 `live_snapshots`（单行 JSON，含全部频道）
 - 采集逻辑统一由 `server.mjs` 的 `collectBatch`（列表，游标存 `settings.collect_cursor`）与 `fetchDetail`（详情）完成，工具只做驱动，不复刻上游适配
-- `npm run collect:platform -- --base=http://127.0.0.1:5002 --password=xxx [--pages=6] [--max-batches=N] [--reset] [--detail=N]`：循环调后台 `/api/admin/collect` 逐页灌列表；`--reset` 把游标重置到起点（直连数据库改 settings）；`--detail=N` 结束后用临时账号（跑完即删）对 `detail_ready=0` 的条目补详情，补详情必须用 `ids=` 参数（MacCMS 兼容接口，`id=` 会返回 `ids is required`）
-- `npm run collect:detail -- --base=... --password=xxx --detail=400`：只补详情（`--detail-only`），约 1.1 条/秒
+- **定时采集与 Cloudflare Cron 同节奏**：Node 长驻实例（平台部署）在启动后自动注册定时器，每 10 分钟调 `collectBatch({pages: 2})` 推进两页目录采集、每小时预热直播快照；Workers 走 `wrangler.jsonc` 的 `*/10 * * * *` 与 `0 * * * *`，两条路径互斥不会重复
+  - 开关 `SCHEDULED_COLLECT`（默认 `1`）——设 `0` 关闭；`run-preview.sh` 已显式传 `0`，预览环境不打上游
+  - 节奏可调：`SCHEDULED_COLLECT_INTERVAL_MS`（默认 600000）、`SCHEDULED_COLLECT_PAGES`（默认 2，上限 6）
+  - 首轮固定在启动后 60 秒执行，避开直播预热与首批用户请求；同一时刻只跑一轮（`collecting` 互斥）
+  - 实测日志：`[cron] scheduled tasks on: collect 1 page(s) every 2min, live snapshot hourly` → `[cron] collect +1 page(s), cursor 0/664`
+- 需要一次性灌满时再用命令行工具（用完即停，不要常驻）：
+  - `npm run collect:platform -- --base=http://127.0.0.1:5002 --password=xxx [--pages=6] [--max-batches=N] [--reset] [--detail=N]`：循环调后台 `/api/admin/collect` 逐页灌列表；`--reset` 把游标重置到起点（直连数据库改 settings）；`--detail=N` 结束后用临时账号（跑完即删）对 `detail_ready=0` 的条目补详情
+  - `npm run collect:detail -- --base=... --password=xxx --detail=400`：只补详情（`--detail-only`），约 1.1 条/秒
+  - 补详情必须用 `ids=` 参数（MacCMS 兼容接口，`id=` 会返回 `ids is required`）
 - 速度参考（单主机节流 400ms 限制下）：列表约 240 条/批（6 页 ≈ 9.6s），全量 8 个分类约 10300 页、4~5 小时；详情约 1.1 条/秒。列表采集与详情补全共用同一节流器，串行执行，不要同时开多个
 - 直播快照在服务冷启动首个请求时自动采集并落库（实测 3206 频道 / 数 MB），无需手工触发；`/api/live/warm` 可主动预热
 - 采集密钥通道：`POST /api/admin/collect` 除后台会话外也接受 `settings.collect_token`（后台「采集密钥」生成）或 Worker secret `COLLECT_TOKEN`，供外部定时任务在无管理员凭据时驱动采集

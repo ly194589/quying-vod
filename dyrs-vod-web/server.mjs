@@ -5262,6 +5262,32 @@ if (!isWorkers && !ENV.VERCEL) {
       .then((snapshot) => console.log(`[quying] live snapshot warmed: ${snapshot.channels.length} channels`))
       .catch((error) => console.warn('[quying] live warmup failed:', (error && error.message) || error));
   }
+
+  // 平台侧（Node 长驻）定时任务：与 Cloudflare Cron 同节奏——每 10 分钟推进 2 页目录采集、每小时预热直播快照。
+  // Workers 由 worker.mjs 的 scheduled 触发，走不到这里，不会重复；SCHEDULED_COLLECT=0 可整体关闭。
+  if (String(ENV.SCHEDULED_COLLECT || '1') !== '0') {
+    const intervalMs = Math.max(Number(ENV.SCHEDULED_COLLECT_INTERVAL_MS) || 10 * 60 * 1000, 60 * 1000);
+    const pages = Math.min(Math.max(Number(ENV.SCHEDULED_COLLECT_PAGES) || 2, 1), COLLECT_MAX_PAGES);
+    let collecting = false;
+    const collectTick = async () => {
+      if (collecting) return;
+      collecting = true;
+      try {
+        const result = await collectBatch({ pages });
+        console.log(`[cron] collect +${result.processed} page(s), cursor ${result.cursor.ci}/${result.cursor.page}${result.cycleDone ? ' (cycle done)' : ''}`);
+      } catch (error) {
+        console.warn('[cron] collect failed:', (error && error.message) || error);
+      } finally {
+        collecting = false;
+      }
+    };
+    setTimeout(collectTick, 60 * 1000).unref?.();
+    setInterval(collectTick, intervalMs).unref?.();
+    setInterval(() => {
+      warmLiveSnapshot().catch((error) => console.warn('[cron] live warm failed:', (error && error.message) || error));
+    }, 60 * 60 * 1000).unref?.();
+    console.log(`[cron] scheduled tasks on: collect ${pages} page(s) every ${Math.round(intervalMs / 60000)}min, live snapshot hourly`);
+  }
 }
 
 export default requestHandler;
