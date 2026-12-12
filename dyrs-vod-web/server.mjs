@@ -1975,34 +1975,65 @@ async function fetchKanRecommendations(section, limit) {
 // 分页只从快照切片，避免逐页回源造成重复/漂移。采集统一走暴风 MacCMS（含演员/评分/热度字段）。
 const CHANNEL_POOL_LIMIT = 120;
 const CHANNELS = [
-  { id: 'guess', name: '猜你喜欢', icon: '💡', desc: '越看越懂你：从你最近点开的作品出发，挑出气质相近、值得继续追下去的片单。', kind: 'guess' },
-  { id: 'score', name: '高分榜', icon: '🏆', desc: '口碑数字先说话：只收录有明确评分的作品，从高到低慢慢品味。', kind: 'score' },
-  { id: 'praise', name: '口碑榜', icon: '👍', desc: '经得起反复打开的作品：筛掉低分噪音，按热度与认可度呈现口碑之选。', kind: 'praise' },
-  { id: 'marvel', name: '漫威宇宙', icon: '🦸', desc: '超级英雄集结时刻：钢铁侠、美队、蜘蛛侠……一起重返漫威宇宙的热血与浪漫。', kind: 'series', keywords: ['复仇者联盟', '钢铁侠', '美国队长', '雷神', '蜘蛛侠', '奇异博士', '银河护卫队', '黑豹'] },
-  { id: 'harrypotter', name: '哈利·波特', icon: '⚡', desc: '九又四分之三站台已开启：霍格沃茨、魔法部与神奇动物，陪你重返那个有求必应的世界。', kind: 'series', keywords: ['哈利波特', '哈利·波特', '神奇动物在哪里', '神奇动物：'] },
-  { id: 'fastfurious', name: '速度与激情', icon: '🏎️', desc: '引擎轰鸣，家族不散：从街头飙车到全球冒险，一次补齐肾上腺素名场面。', kind: 'series', keywords: ['速度与激情'] },
-  { id: 'detectivechinatown', name: '唐人街探案', icon: '🕵️', desc: '唐仁与秦风再度合体：搞笑探案、反转谜局，一路笑着追到真相。', kind: 'series', keywords: ['唐人街探案', '唐探'] },
-  { id: 'star-cheng-long', name: '成龙频道', icon: '🥋', desc: '动作招牌，笑点也硬：成龙式搏命动作与功夫喜剧，一次看个痛快。', kind: 'star', actor: '成龙' },
-  { id: 'star-zhou-xing-chi', name: '周星驰频道', icon: '😂', desc: '无厘头里藏着温柔：周星驰经典银幕时刻，笑过之后还想再刷。', kind: 'star', actor: '周星驰' },
-  { id: 'star-wu-jing', name: '吴京频道', icon: '🎖️', desc: '硬汉气质拉满：拳拳到肉的动作场面与家国叙事，热血值直接拉满。', kind: 'star', actor: '吴京' },
-  { id: 'star-shen-teng', name: '沈腾频道', icon: '🤣', desc: '笑点长在他身上：沈腾式喜感与名场面，适合随时来一集解压。', kind: 'star', actor: '沈腾' },
-  { id: 'guoman', name: '国漫频道', icon: '🐉', desc: '国风想象力正在起飞：热血少年、东方神话与手绘美学，一起见证国漫高光。', kind: 'guoman' },
+  { id: 'guess', group: '为你精选', name: '猜你喜欢', icon: '💡', desc: '越看越懂你：从你最近点开的作品出发，挑出气质相近、值得继续追下去的片单。', kind: 'guess' },
+  { id: 'score', group: '为你精选', name: '高分榜', icon: '🏆', desc: '口碑数字先说话：只收录有明确评分的作品，从高到低慢慢品味。', kind: 'score' },
+  { id: 'praise', group: '为你精选', name: '口碑榜', icon: '👍', desc: '经得起反复打开的作品：筛掉低分噪音，按热度与认可度呈现口碑之选。', kind: 'praise' },
+  { id: 'hot', group: '为你精选', name: '热门精选', icon: '🔥', desc: '按播放热度排序：大家正在反复点开的热门内容，一次看个够。', kind: 'hot' },
+  { id: 'latest', group: '为你精选', name: '最近热更', icon: '🕒', desc: '按更新时间排序：追新片、追新剧不用等，新内容第一时间送到眼前。', kind: 'latest' },
+  { id: 'classic', group: '为你精选', name: '经典老片', icon: '🕰️', desc: '千禧年前后的口碑佳作，重温那些反复看过的故事。', kind: 'classic', maxYear: 2015 },
+  { id: 'marvel', group: '系列宇宙', name: '漫威宇宙', icon: '🦸', desc: '超级英雄集结时刻：钢铁侠、美队、蜘蛛侠……一起重返漫威宇宙的热血与浪漫。', kind: 'series', keywords: ['复仇者联盟', '钢铁侠', '美国队长', '雷神', '蜘蛛侠', '奇异博士', '银河护卫队', '黑豹'] },
+  { id: 'harrypotter', group: '系列宇宙', name: '哈利·波特', icon: '⚡', desc: '九又四分之三站台已开启：霍格沃茨、魔法部与神奇动物，陪你重返那个有求必应的世界。', kind: 'series', keywords: ['哈利波特', '哈利·波特', '神奇动物在哪里', '神奇动物：'] },
+  { id: 'fastfurious', group: '系列宇宙', name: '速度与激情', icon: '🏎️', desc: '引擎轰鸣，家族不散：从街头飙车到全球冒险，一次补齐肾上腺素名场面。', kind: 'series', keywords: ['速度与激情'] },
+  { id: 'detectivechinatown', group: '系列宇宙', name: '唐人街探案', icon: '🕵️', desc: '唐仁与秦风再度合体：搞笑探案、反转谜局，一路笑着追到真相。', kind: 'series', keywords: ['唐人街探案', '唐探'] },
+  { id: 'fourclassics', group: '系列宇宙', name: '四大名著', icon: '📜', desc: '西游、水浒、三国、红楼：旧时王谢堂前燕，飞入寻常百姓家。', kind: 'series', keywords: ['西游记', '水浒传', '三国演义', '红楼梦'] },
+  { id: 'tomb', group: '系列宇宙', name: '盗墓笔记', icon: '🧭', desc: '倒斗摸金、进入古墓：谜雾、机关与兄弟情，一次连刷整套冒险。', kind: 'series', keywords: ['盗墓', '鬼吹灯', '盗墓笔记'] },
+  { id: 'star-cheng-long', group: '明星专场', name: '成龙频道', icon: '🥋', desc: '动作招牌，笑点也硬：成龙式搏命动作与功夫喜剧，一次看个痛快。', kind: 'star', actor: '成龙' },
+  { id: 'star-zhou-xing-chi', group: '明星专场', name: '周星驰频道', icon: '😂', desc: '无厘头里藏着温柔：周星驰经典银幕时刻，笑过之后还想再刷。', kind: 'star', actor: '周星驰' },
+  { id: 'star-wu-jing', group: '明星专场', name: '吴京频道', icon: '🎖️', desc: '硬汉气质拉满：拳拳到肉的动作场面与家国叙事，热血值直接拉满。', kind: 'star', actor: '吴京' },
+  { id: 'star-shen-teng', group: '明星专场', name: '沈腾频道', icon: '🤣', desc: '笑点长在他身上：沈腾式喜感与名场面，适合随时来一集解压。', kind: 'star', actor: '沈腾' },
+  { id: 'star-liu-dehua', group: '明星专场', name: '刘德华频道', icon: '🎬', desc: '天王仍在银幕：警匪、动作、喜剧与深情角色，一口气补齐代表作。', kind: 'star', actor: '刘德华' },
+  { id: 'star-zhen-zidan', group: '明星专场', name: '甄子丹频道', icon: '🥋', desc: '拳脚与硬桥段：从叶问到现代动作片，招式干净利落。', kind: 'star', actor: '甄子丹' },
+  { id: 'star-wang-baoqiang', group: '明星专场', name: '王宝强频道', icon: '🌾', desc: '从傻根到喜剧担当：草根逆袭与生活流笑料，越看越有代入感。', kind: 'star', actor: '王宝强' },
+  { id: 'star-liu-yifei', group: '明星专场', name: '刘亦菲频道', icon: '🧚', desc: '古装仙气与都市文艺两头抓：清冷与温柔两种气质都在这里。', kind: 'star', actor: '刘亦菲' },
+  { id: 'type-scifi', group: '类型片单', name: '科幻频道', icon: '🛸', desc: '太空、未来与未知想象：硬核设定与浪漫脑洞一次看全。', kind: 'type', typeIds: ['24'] },
+  { id: 'type-action', group: '类型片单', name: '动作频道', icon: '💥', desc: '拳脚、枪火与追车：肾上腺素拉满的硬桥段合集。', kind: 'type', typeIds: ['21'] },
+  { id: 'type-comedy', group: '类型片单', name: '喜剧频道', icon: '😆', desc: '笑点密集的一整片：解闷、减压、下饭都合适。', kind: 'type', typeIds: ['22'] },
+  { id: 'type-romance', group: '类型片单', name: '爱情频道', icon: '💗', desc: '心动瞬间与关系博弈：甜、酸、遗憾都替你备好了。', kind: 'type', typeIds: ['25'] },
+  { id: 'type-war', group: '类型片单', name: '战争频道', icon: '🎖️', desc: '硝烟、历史与家国：值得慢下来看的厚重故事。', kind: 'type', typeIds: ['27'] },
+  { id: 'type-doc', group: '类型片单', name: '纪录片频道', icon: '🌏', desc: '真实世界的重量与辽阔：山川、人物与历史都被认真讲给你听。', kind: 'type', typeIds: ['28'] },
+  { id: 'type-horror', group: '类型片单', name: '恐怖频道', icon: '👻', desc: '深夜慎入：鬼屋、悬疑惊悚与未知恐惧，想吓又想看。', kind: 'type', typeIds: ['23'] },
+  { id: 'type-hk-drama', group: '类型片单', name: '港剧频道', icon: '🏙️', desc: '粤语长剧与港式节奏：警匪、职场、家庭各有味道。', kind: 'type', typeIds: ['33'] },
+  { id: 'type-kr-drama', group: '类型片单', name: '韩剧频道', icon: '💌', desc: '韩式叙事与心动线：复仇、甜恋与治愈轮番上阵。', kind: 'type', typeIds: ['34'] },
+  { id: 'guoman', group: '动漫短剧', name: '国漫频道', icon: '🐉', desc: '国风想象力正在起飞：热血少年、东方神话与手绘美学，一起见证国漫高光。', kind: 'guoman' },
+  { id: 'type-jp-anime', group: '动漫短剧', name: '日漫频道', icon: '🌸', desc: '番剧与动画电影：少年成长、热血战斗与细腻日常。', kind: 'type', typeIds: ['41'] },
+  { id: 'type-short', group: '动漫短剧', name: '短剧频道', icon: '📱', desc: '一集几分钟，剧情不注水：碎片时间也能追的爽感。', kind: 'type', typeIds: ['58'] },
+  { id: 'type-xianxia', group: '动漫短剧', name: '仙侠短剧', icon: '🗡️', desc: '修仙、江湖与逆袭：东方玄幻的爽感一集接一集。', kind: 'type', typeIds: ['66'] },
+  { id: 'type-eu-drama', group: '动漫短剧', name: '欧美剧频道', icon: '🎭', desc: '海外精品剧集：悬疑、科幻与犯罪叙事，别错过另一边的精彩。', kind: 'type', typeIds: ['32'] },
+  { id: 'type-football', group: '动漫短剧', name: '足球频道', icon: '⚽', desc: '绿茵场上的每一分钟：联赛、杯赛与国家队大战。', kind: 'type', typeIds: ['54'] },
 ];
 const CHANNEL_BY_ID = new Map(CHANNELS.map((c) => [c.id, c]));
 
 function channelRule(ch) {
   if (ch.kind === 'series') return { kind: 'series', keywords: ch.keywords, limit: CHANNEL_POOL_LIMIT };
   if (ch.kind === 'star') return { kind: 'star', actors: [ch.actor], limit: CHANNEL_POOL_LIMIT };
+  if (ch.kind === 'type') return { kind: 'type', typeIds: (ch.typeIds || []).map(String), limit: CHANNEL_POOL_LIMIT };
+  if (ch.kind === 'classic') return { kind: 'classic', maxYear: ch.maxYear || 2015, limit: CHANNEL_POOL_LIMIT };
   return { kind: ch.kind, limit: CHANNEL_POOL_LIMIT };
 }
 
 function channelScore(v) { const n = Number(v && v.vod_score); return Number.isFinite(n) ? n : 0; }
 function channelHits(v) { const n = Number(v && v.vod_hits); return Number.isFinite(n) ? n : 0; }
+function channelTime(v) { return String((v && v.vod_time) || ''); }
 
 function channelItemMatches(ch, v) {
   if (!v) return false;
   if (ch.kind === 'score') return channelScore(v) > 0;
   if (ch.kind === 'praise') return channelScore(v) >= 6;
+  if (ch.kind === 'type') return (ch.typeIds || []).map(String).includes(String(v.type_id || ''));
+  if (ch.kind === 'classic') {
+    const y = Number(v.vod_year);
+    return Number.isFinite(y) && y >= 1900 && y <= (ch.maxYear || 2015) && channelScore(v) > 0;
+  }
   if (ch.kind === 'series') {
     const name = normalizedTitle(v.vod_name || '').toLowerCase();
     return (ch.keywords || []).some((k) => {
@@ -2022,10 +2053,11 @@ function channelItemMatches(ch, v) {
 function sortChannelPool(ch, all) {
   // 最终兜底校验：采集和库筛合并后，仍按频道主题规则过滤一次，避免出现随机/无关内容。
   const list = all.filter((v) => channelItemMatches(ch, v));
-  const metric = ch.kind === 'praise' ? channelHits : channelScore;
-  return list
-    .sort((a, b) => metric(b) - metric(a) || String(a.vod_id).localeCompare(String(b.vod_id)))
-    .slice(0, CHANNEL_POOL_LIMIT);
+  const metric = ch.kind === 'praise' || ch.kind === 'hot' ? channelHits : channelScore;
+  const sorted = ch.kind === 'latest'
+    ? list.sort((a, b) => channelTime(b).localeCompare(channelTime(a)) || metric(b) - metric(a))
+    : list.sort((a, b) => metric(b) - metric(a) || String(a.vod_id).localeCompare(String(b.vod_id)));
+  return sorted.slice(0, CHANNEL_POOL_LIMIT);
 }
 
 async function collectChannelPool(ch) {
@@ -2068,6 +2100,25 @@ async function collectChannelPool(ch) {
     for (const data of results) {
       if (data) push((data.list || []).filter((v) => String(v.vod_actor || '').includes(ch.actor)));
     }
+  } else if (ch.kind === 'type') {
+    // 类型片单：按 MacCMS type_id 直接拉分类页，标准 id 与暴风源一致。
+    const ids = (ch.typeIds || []).map(String).filter(Boolean).slice(0, 4);
+    const results = await Promise.all(ids.flatMap((id) => [1, 2, 3].map((pg) =>
+      upstreamJson({ ac: 'detail', t: id, pg }, TTL.list).catch(() => null)
+    )));
+    for (const data of results) push(data?.list);
+  } else if (ch.kind === 'classic') {
+    // 经典老片：上游支持 year 参数，按几个代表年份各取一页老片。
+    const years = [2010, 2005, 2000];
+    const results = await Promise.all(years.map((y) =>
+      upstreamJson({ ac: 'detail', year: String(y), pg: 1 }, TTL.list).catch(() => null)
+    ));
+    for (const data of results) push(data?.list);
+  } else if (ch.kind === 'latest' || ch.kind === 'hot') {
+    const results = await Promise.all([1, 2, 3].map((pg) =>
+      upstreamJson({ ac: 'detail', pg }, TTL.list).catch(() => null)
+    ));
+    for (const data of results) push(data?.list);
   }
   const list = sortChannelPool(ch, all);
   if (!list.length) throw new Error('频道片源暂不可用');
@@ -5062,7 +5113,7 @@ async function handleRequest(req, res) {
   if (p === '/api/vod/channels') {
     sendJsonCacheable(res, 200, {
       code: 1,
-      list: CHANNELS.map(({ id, name, icon, desc, kind }) => ({ id, name, icon, desc, kind })),
+      list: CHANNELS.map(({ id, name, icon, desc, kind, group }) => ({ id, name, icon, desc, kind, group })),
     }, { sMaxAge: 1800 });
     return;
   }

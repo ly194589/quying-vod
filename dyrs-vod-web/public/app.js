@@ -638,7 +638,9 @@
     try {
       const path = params && params.section
         ? `/api/vod/kan?section=${encodeURIComponent(params.section)}&limit=${encodeURIComponent(params.limit || 12)}`
-        : `/api/vod/list?${new URLSearchParams({ pg: '1', ...params }).toString()}`;
+        : params && params.channel
+          ? `/api/vod/channel?id=${encodeURIComponent(params.channel)}&pg=1`
+          : `/api/vod/list?${new URLSearchParams({ pg: '1', ...params }).toString()}`;
       const data = await api(path);
       const list = (Array.isArray(data.list) ? data.list : []).slice(0, 12);
       if (!list.length) { wrap.remove(); return; }
@@ -665,14 +667,7 @@
         el('button', { class: 'portal-more', onclick: () => setView('channels') }, '全部频道'),
       ]));
       const grid = el('div', { class: 'portal-grid channel-preview-grid' });
-      list.forEach((c) => {
-        grid.appendChild(el('div', { class: 'channel-card channel-mini', onclick: () => openChannel(c) }, [
-          el('div', { class: 'channel-icon' }, c.icon || '🎬'),
-          el('div', { class: 'channel-name' }, c.name),
-          el('div', { class: 'channel-desc' }, c.desc || ''),
-          el('div', { class: 'channel-more' }, '进入专题 →'),
-        ]));
-      });
+      list.forEach((c) => grid.appendChild(channelCardEl(c, true)));
       wrap.appendChild(grid);
     } catch {
       wrap.remove();
@@ -727,6 +722,11 @@
         ['电影推荐', '热门电影推荐', { section: 'movie', limit: 12 }],
         ['综艺推荐', '热门综艺推荐', { section: 'variety', limit: 12 }],
         ['动漫推荐', '热门动漫推荐', { section: 'anime', limit: 12 }],
+        ['高分佳作', '只收录有明确评分的佳作', { channel: 'score' }],
+        ['科幻冒险', '太空、未来与未知想象', { channel: 'type-scifi' }],
+        ['经典老片', '千禧年前后的口碑旧时光', { channel: 'classic' }],
+        ['最近热更', '按更新时间排序的新片新剧', { channel: 'latest' }],
+        ['短剧速看', '碎片时间也能追的短剧', { channel: 'type-short' }],
       ];
       for (const [title, desc, params] of sections) {
         await loadPortalSection(title, desc, params);
@@ -896,6 +896,15 @@
   }
 
   // ---- 创意频道 ----
+  function channelCardEl(c, mini) {
+    return el('div', { class: 'channel-card' + (mini ? ' channel-mini' : ''), onclick: () => openChannel(c) }, [
+      el('div', { class: 'channel-icon' }, c.icon || '🎬'),
+      el('div', { class: 'channel-name' }, c.name),
+      el('div', { class: 'channel-desc' }, c.desc || ''),
+      el('div', { class: 'channel-more' }, mini ? '进入专题 →' : '进入频道 →'),
+    ]);
+  }
+
   function renderChannels() {
     clear(app);
     app.appendChild(el('section', { class: 'hero' }, [
@@ -907,16 +916,27 @@
     wrap.appendChild(spinner());
     api('/api/vod/channels').then((data) => {
       clear(wrap);
-      const grid = el('div', { class: 'channel-grid' });
-      (Array.isArray(data.list) ? data.list : []).forEach((c) => {
-        grid.appendChild(el('div', { class: 'channel-card', onclick: () => openChannel(c) }, [
-          el('div', { class: 'channel-icon' }, c.icon || '🎬'),
-          el('div', { class: 'channel-name' }, c.name),
-          el('div', { class: 'channel-desc' }, c.desc || ''),
-          el('div', { class: 'channel-more' }, '进入频道 →'),
+      const list = Array.isArray(data.list) ? data.list : [];
+      if (!list.length) {
+        wrap.appendChild(el('div', { class: 'empty' }, '暂无频道，稍后再来看看'));
+        return;
+      }
+      // 按栏目分组展示：为你精选 / 系列宇宙 / 明星专场 / 类型片单 / 动漫短剧。
+      const groups = new Map();
+      for (const c of list) {
+        const key = c.group || '特色频道';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(c);
+      }
+      for (const [name, items] of groups) {
+        wrap.appendChild(el('div', { class: 'channel-group-title' }, [
+          el('h3', {}, name),
+          el('span', { class: 'hint' }, `${items.length} 个频道`),
         ]));
-      });
-      wrap.appendChild(grid);
+        const grid = el('div', { class: 'channel-grid' });
+        items.forEach((c) => grid.appendChild(channelCardEl(c, false)));
+        wrap.appendChild(grid);
+      }
     }).catch((e) => {
       clear(wrap);
       wrap.appendChild(banner('warn', `频道加载失败：${e.message}`));

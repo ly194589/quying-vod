@@ -691,6 +691,21 @@ export class PgCatalogStore {
     } else if (rule.kind === 'praise') {
       where.push(`${score} >= 6`);
       order = `${hits} DESC, vod_id ASC`;
+    } else if (rule.kind === 'hot') {
+      where.push('TRUE');
+      order = `${hits} DESC, vod_id ASC`;
+    } else if (rule.kind === 'latest') {
+      where.push('TRUE');
+      order = `payload_json::jsonb->>'vod_time' DESC, vod_id ASC`;
+    } else if (rule.kind === 'type') {
+      const typeIds = (rule.typeIds || []).slice(0, 12).map(text).filter(Boolean);
+      if (!typeIds.length) return { page: 1, pagecount: 1, total: 0, list: [] };
+      where.push(`type_id IN (${typeIds.map((t) => bind(t)).join(',')})`);
+    } else if (rule.kind === 'classic') {
+      const maxYear = Number(rule.maxYear) || 2015;
+      const yearRaw = `payload_json::jsonb->>'vod_year'`;
+      where.push(`CASE WHEN ${yearRaw} ~ '^\\d{4}$' THEN (${yearRaw})::int ELSE 0 END <= ${bind(maxYear)}`);
+      where.push(`${score} > 0`);
     } else if (rule.kind === 'series') {
       const keywords = (rule.keywords || []).slice(0, 10);
       if (!keywords.length) return { page: 1, pagecount: 1, total: 0, list: [] };
