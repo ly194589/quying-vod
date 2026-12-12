@@ -30,7 +30,8 @@
 - `/watch.m3u8`：网页点播代理清单（播放器只接触本站域名）；`/api/history`：观看记录（登录态）
 - `/api/auth/qr/new`、`/api/auth/qr/poll`：扫码登录会话创建与状态轮询（读写绕过 Hyperdrive 查询缓存）
 - `/api/auth/register|login|logout|renew`、`/api/auth/me`：账号注册/登录/登出/续期；注册需邮箱验证（Resend 发信），`POST /api/auth/verify-email`（6 位验证码）或 `GET /api/auth/verify-email?token=`（一键链接）完成验证，`POST /api/auth/resend-verification` 重发；网页用 HttpOnly Cookie `qy_auth`，TVBox 用 `?token=`、`X-Auth-Token` 或 `Authorization: Bearer`；鉴权顺序 `?token=` → `X-Auth-Token` → Bearer → `qy_auth` Cookie。`/api/auth/me` 返回三态错误码：`login_required`（未登录）/ `account_unauthorized`（账号未授权）/ `authorized`
-- `/api/auth/oauth/providers`：返回 Google / GitHub 是否已配置；`/api/auth/oauth/<provider>/start|callback`：第三方一键登录授权与回调（state 校验，仅登录已有账号）
+- `/api/auth/oauth/providers`：返回 Google / GitHub 是否已配置，以及狐狸聚合登录（`foxccs` + `foxccsTypes`）可用渠道；`/api/auth/oauth/<provider>/start|callback`：第三方一键登录授权与回调（state 校验，仅登录已有账号）
+- `/api/auth/oauth/foxccs/start?type=qq[&bind=1]`：狐狸聚合登录入口，`type` 取自平台渠道白名单，`bind=1` 表示绑定到当前登录账号；`/api/auth/oauth/foxccs/callback?type=&code=`：用授权码换 `social_uid` 后绑定或登录。`GET /api/auth/oauth/bindings` 与 `POST /api/auth/oauth/unbind` 管理本人绑定关系
 - `/api/card/verify?code=`：激活码有效性查询（只查不核销）；卡密仅用于注册/续期激活
 - `/api/health`：健康检查
 
@@ -87,7 +88,11 @@
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`：Google OAuth 客户端（Worker secret）；两者都配置后登录弹窗显示「Google 一键登录」，回调地址为 `<站点>/api/auth/oauth/google/callback`
 - `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`：GitHub OAuth App（Worker secret）；回调地址为 `<站点>/api/auth/oauth/github/callback`
 - `OAUTH_BASE_URL`：OAuth 回调站点覆盖，默认取 `PUBLIC_URL` 或请求 Host；反向代理域名不一致时使用
-- 第三方登录只匹配已有账号（身份绑定或邮箱一致），不会自动建号；未注册邮箱提示先用激活码注册
+- `FOXCCS_APPID` / `FOXCCS_APPKEY`：狐狸聚合登录（`u.foxccs.com`）的应用凭据（Worker secret）；两者都配置后登录弹窗显示 QQ/微信/微博/百度/抖音等聚合登录入口
+- `FOXCCS_BASE`：狐狸平台接口地址，默认 `https://u.foxccs.com`
+- `FOXCCS_TYPES`：聚合登录开放的渠道白名单，逗号分隔（如 `qq,wx,github`）；留空则开放平台全部渠道。渠道必须在狐狸平台侧登记回调域名
+- 聚合登录回调地址固定为 `<站点>/api/auth/oauth/foxccs/callback`；平台回调不携带 state，只能靠 start 阶段下发的 nonce Cookie 防登录 CSRF
+- 第三方登录只匹配已有账号（身份绑定或邮箱一致），不会自动建号；未注册邮箱提示先用激活码注册。聚合登录平台不返回邮箱，因此第三方身份必须先在账号面板绑定，绑定后才能直接登录
 - `DNSHE_TOKEN`：DNSHE 邮箱（mail.v.cd）OpenAPI Token（Worker secret），与 `DNSHE_MAILBOX_ID` 同时配置后作为首选发信通道
 - `DNSHE_MAILBOX_ID`：DNSHE 发信邮箱的 mailboxId，如 `mbx_...`；免费域名无法在 Resend 验证时用它发信
 - `RESEND_API_KEY`：Resend 邮件服务 API Key（Worker secret），DNSHE 未配置时兜底；两者都缺时线上注册返回 503

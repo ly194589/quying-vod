@@ -118,6 +118,14 @@ function accountUsable(row, nowMs = now()) {
   return row.expires_at != null && Number(row.expires_at) > nowMs;
 }
 
+// 第三方身份来源：内置 Google/GitHub 直连，聚合登录按渠道记为 foxccs_<type>。
+function oauthProviderKey(value) {
+  const raw = String(value || '').trim().toLowerCase();
+  if (raw === 'google' || raw === 'github') return raw;
+  if (/^foxccs_[a-z0-9]{1,16}$/.test(raw)) return raw;
+  return '';
+}
+
 function assertCredentials(username, password) {
   if (!USERNAME_RE.test(String(username || ''))) throw new Error('用户名需为 3-20 位字母、数字或下划线');
   const length = String(password == null ? '' : password).length;
@@ -719,7 +727,7 @@ export class AdminStore {
 
   // 第三方登录：仅允许已存在（身份已绑定或邮箱匹配）的账号，不自动建号。
   loginOAuthAccount({ provider, subject, email, emailVerified = false, ua, ip } = {}) {
-    const prov = /^(google|github)$/.test(String(provider)) ? String(provider) : '';
+    const prov = oauthProviderKey(provider);
     const sub = str(subject, 128);
     if (!prov || !sub) throw new Error('第三方账号信息不完整');
     const emailValue = emailVerified ? normalizeEmail(email) : '';
@@ -774,6 +782,64 @@ export class AdminStore {
     }
     this.db.prepare('UPDATE accounts SET last_login_at=? WHERE id=?').run(now(), row.id);
     return { account: this.getAccount(row.id), token: this._issueToken(row.id, { ua, ip }) };
+  }
+
+  // 第三方身份绑定：聚合登录只给 social_uid、没有邮箱，必须由本站账号主动绑定，
+  // 绑定后该身份即可直接登录本站（不自动建号）。
+  findOAuthAccount(provider, subject) {
+    const prov = oauthProviderKey(provider);
+    const sub = str(subject, 128);
+    if (!prov || !sub) return null;
+    return this.db.prepare(
+      `SELECT a.* FROM account_oauth o JOIN accounts a ON a.id = o.account_id
+       WHERE o.provider = ? AND o.subject = ?`,
+    ).get(prov, sub) || null;
+  }
+
+  bindOAuthAccount({ provider, subject, email = '', accountId } = {}) {
+    const prov = oauthProviderKey(provider);
+    const sub = str(subject, 128);
+    const account = Number(accountId);
+    if (!prov || !sub) throw new Error('第三方账号信息不完整');
+    if (!Number.isFinite(account) || account <= 0) throw new Error('请先登录本站账号');
+    const owner = this.db.prepare('SELECT * FROM accounts WHERE id = ?').get(account);
+    if (!owner) throw new Error('账号不存在');
+    const existing = this.db.prepare('SELECT * FROM account_oauth WHERE provider = ? AND subject = ?').get(prov, sub);
+    if (existing) {
+      if (Number(existing.account_id) === account) return { provider: prov, subject: sub, accountId: account };
+      const error = new Error('该第三方账号已绑定到其他本站账号');
+      error.code = 'OAUTH_ALREADY_BOUND';
+      throw error;
+    }
+    this.db.prepare(`INSERT INTO account_oauth (provider, subject, account_id, email, created_at)
+      VALUES (?, ?, ?, ?, ?)`).run(prov, sub, account, str(email, 120), now());
+    return { provider: prov, subject: sub, accountId: account };
+  }
+
+  listOAuthBindings(accountId) {
+    const id = Number(accountId);
+    if (!Number.isFinite(id) || id <= 0) return [];
+    return this.db.prepare(
+      `SELECT provider, subject, email, created_at FROM account_oauth
+       WHERE account_id = ? ORDER BY created_at DESC`,
+    ).all(id).map((row) => ({
+      provider: String(row.provider || ''),
+      subject: String(row.subject || ''),
+      email: String(row.email || ''),
+      createdAt: Number(row.created_at) || 0,
+    }));
+  }
+
+  unbindOAuthAccount({ provider, subject, accountId } = {}) {
+    const prov = oauthProviderKey(provider);
+    const sub = str(subject, 128);
+    const account = Number(accountId);
+    if (!prov || !sub) throw new Error('第三方账号信息不完整');
+    const info = this.db.prepare(
+      'DELETE FROM account_oauth WHERE provider = ? AND subject = ? AND account_id = ?',
+    ).run(prov, sub, account);
+    if (!info || !info.changes) throw new Error('未找到该绑定记录');
+    return { provider: prov, subject: sub };
   }
 
   resendEmailVerification(accountId, verifyTtlMs = 30 * 60000) {

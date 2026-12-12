@@ -167,6 +167,14 @@ function accountUsable(row, nowMs = now()) {
   return row.expires_at != null && Number(row.expires_at) > nowMs;
 }
 
+// 第三方身份来源：内置 Google/GitHub 直连，聚合登录按渠道记为 foxccs_<type>。
+function oauthProviderKey(value) {
+  const raw = String(value || '').trim().toLowerCase();
+  if (raw === 'google' || raw === 'github') return raw;
+  if (/^foxccs_[a-z0-9]{1,16}$/.test(raw)) return raw;
+  return '';
+}
+
 function assertCredentials(username, password) {
   if (!USERNAME_RE.test(String(username || ''))) throw new Error('用户名需为 3-20 位字母、数字或下划线');
   const length = String(password == null ? '' : password).length;
@@ -1178,7 +1186,7 @@ export class PgAdminStore {
 
   // 第三方登录：仅允许已存在（身份已绑定或邮箱匹配）的账号，不自动建号。
   async loginOAuthAccount({ provider, subject, email, emailVerified = false, ua, ip } = {}) {
-    const prov = /^(google|github)$/.test(String(provider)) ? String(provider) : '';
+    const prov = oauthProviderKey(provider);
     const sub = str(subject, 128);
     if (!prov || !sub) throw new Error('第三方账号信息不完整');
     const emailValue = emailVerified ? normalizeEmail(email) : '';
@@ -1245,6 +1253,75 @@ export class PgAdminStore {
     }
     await this.pool.query('UPDATE accounts SET last_login_at=$1 WHERE id=$2', [now(), row.id]);
     return { account: await this.getAccount(row.id), token: await this._issueToken(row.id, { ua, ip }) };
+  }
+
+  // 第三方身份绑定：聚合登录只给 social_uid、没有邮箱，必须由本站账号主动绑定，
+  // 绑定后该身份即可直接登录本站（不自动建号）。
+  async findOAuthAccount(provider, subject) {
+    const prov = oauthProviderKey(provider);
+    const sub = str(subject, 128);
+    if (!prov || !sub) return null;
+    const rows = await this._q(
+      `SELECT a.* FROM account_oauth o JOIN accounts a ON a.id = o.account_id
+       WHERE o.provider = $1 AND o.subject = $2`,
+      [prov, sub],
+    );
+    return rows[0] || null;
+  }
+
+  async bindOAuthAccount({ provider, subject, email = '', accountId } = {}) {
+    const prov = oauthProviderKey(provider);
+    const sub = str(subject, 128);
+    const account = Number(accountId);
+    if (!prov || !sub) throw new Error('第三方账号信息不完整');
+    if (!Number.isFinite(account) || account <= 0) throw new Error('请先登录本站账号');
+    const owner = (await this._q('SELECT * FROM accounts WHERE id = $1', [account]))[0];
+    if (!owner) throw new Error('账号不存在');
+    const existing = (await this._q(
+      'SELECT * FROM account_oauth WHERE provider = $1 AND subject = $2',
+      [prov, sub],
+    ))[0];
+    if (existing) {
+      if (Number(existing.account_id) === account) return { provider: prov, subject: sub, accountId: account };
+      const error = new Error('该第三方账号已绑定到其他本站账号');
+      error.code = 'OAUTH_ALREADY_BOUND';
+      throw error;
+    }
+    await this.pool.query(
+      `INSERT INTO account_oauth (provider, subject, account_id, email, created_at)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [prov, sub, account, str(email, 120), now()],
+    );
+    return { provider: prov, subject: sub, accountId: account };
+  }
+
+  async listOAuthBindings(accountId) {
+    const id = Number(accountId);
+    if (!Number.isFinite(id) || id <= 0) return [];
+    const rows = await this._q(
+      `SELECT provider, subject, email, created_at FROM account_oauth
+       WHERE account_id = $1 ORDER BY created_at DESC`,
+      [id],
+    );
+    return rows.map((row) => ({
+      provider: String(row.provider || ''),
+      subject: String(row.subject || ''),
+      email: String(row.email || ''),
+      createdAt: Number(row.created_at) || 0,
+    }));
+  }
+
+  async unbindOAuthAccount({ provider, subject, accountId } = {}) {
+    const prov = oauthProviderKey(provider);
+    const sub = str(subject, 128);
+    const account = Number(accountId);
+    if (!prov || !sub) throw new Error('第三方账号信息不完整');
+    const info = await this.pool.query(
+      'DELETE FROM account_oauth WHERE provider = $1 AND subject = $2 AND account_id = $3',
+      [prov, sub, account],
+    );
+    if (!info.rowCount) throw new Error('未找到该绑定记录');
+    return { provider: prov, subject: sub };
   }
 
   async resendEmailVerification(accountId, verifyTtlMs = 30 * 60000) {

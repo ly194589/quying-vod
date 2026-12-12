@@ -10,6 +10,7 @@ const ADMIN_METHODS = [
   'generateCards', 'listCards', 'exportCards', 'setCardStatus', 'deleteCard',
   'verifyCard', 'overview',
   'registerAccount', 'loginAccount', 'loginOAuthAccount', 'renewAccount', 'accountFromToken', 'tokenStatus', 'destroyAuthToken',
+  'findOAuthAccount', 'bindOAuthAccount', 'listOAuthBindings', 'unbindOAuthAccount',
   'getAccount', 'listAccounts', 'createAccount', 'updateAccount', 'deleteAccount', 'exportAccounts',
   'addAccountCard', 'updateAccountCard', 'accountCards',
   'resendEmailVerification', 'findPendingByEmail', 'verifyEmailByToken', 'verifyEmailByCode',

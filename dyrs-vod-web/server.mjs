@@ -147,6 +147,30 @@ const GOOGLE_CLIENT_SECRET = String(ENV.GOOGLE_CLIENT_SECRET || '').trim();
 const GITHUB_CLIENT_ID = String(ENV.GITHUB_CLIENT_ID || '').trim();
 const GITHUB_CLIENT_SECRET = String(ENV.GITHUB_CLIENT_SECRET || '').trim();
 const OAUTH_STATE_COOKIE = 'qy_oauth';
+// 狐狸聚合登录（u.foxccs.com）：一套 appid/appkey 打通 QQ/微信/微博/百度/抖音等渠道。
+// 平台回调不携带 state，只能靠 start 阶段下发的 nonce Cookie 防登录 CSRF；
+// 平台也不返回邮箱，所以第三方身份必须先在账号面板绑定，绑定后才能直接登录本站。
+const FOXCCS_BASE = String(ENV.FOXCCS_BASE || 'https://u.foxccs.com').replace(/\/+$/, '');
+const FOXCCS_APPID = String(ENV.FOXCCS_APPID || '').trim();
+const FOXCCS_APPKEY = String(ENV.FOXCCS_APPKEY || '').trim();
+const FOXCCS_COOKIE = 'qy_foxccs';
+const FOXCCS_TYPE_LABELS = {
+  qq: 'QQ', wx: '微信', sina: '微博', baidu: '百度', douyin: '抖音',
+  google: 'Google', microsoft: '微软', huawei: '华为', dingtalk: '钉钉',
+  feishu: '飞书', wework: '企业微信', gitee: 'Gitee', github: 'GitHub',
+  alipay: '支付宝',
+};
+const FOXCCS_ALL_TYPES = Object.keys(FOXCCS_TYPE_LABELS);
+function foxccsTypes() {
+  const raw = String(ENV.FOXCCS_TYPES || '').trim();
+  const list = raw
+    ? raw.split(',').map((t) => t.trim().toLowerCase()).filter((t) => FOXCCS_TYPE_LABELS[t])
+    : FOXCCS_ALL_TYPES;
+  return [...new Set(list)];
+}
+function foxccsConfigured() {
+  return Boolean(FOXCCS_APPID && FOXCCS_APPKEY && foxccsTypes().length);
+}
 const EMAIL_VERIFY_TTL_MS = Math.max(5, Number(ENV.EMAIL_VERIFY_TTL_MIN) || 30) * 60000;
 // 本地开发无邮件服务时，把验证码/链接回显到响应，便于自测；Workers 永不开。
 const EMAIL_DEV_ECHO = !isWorkers && ENV.EMAIL_VERIFY_DEV_ECHO === '1';
@@ -2839,9 +2863,12 @@ function authCookie(req, value, maxAge) {
 
 // ---- 第三方 OAuth 登录 ----
 function oauthProviders() {
+  const types = foxccsConfigured() ? foxccsTypes() : [];
   return {
     google: Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET),
     github: Boolean(GITHUB_CLIENT_ID && GITHUB_CLIENT_SECRET),
+    foxccs: types.length > 0,
+    foxccsTypes: types.map((type) => ({ type, label: FOXCCS_TYPE_LABELS[type] })),
   };
 }
 
@@ -3025,6 +3052,136 @@ async function handleOAuthFlow(req, res, url, provider, action) {
   }
 }
 
+// ---- 狐狸聚合登录 ----
+function foxccsCookie(req, value, maxAge) {
+  return `${FOXCCS_COOKIE}=${value}; Path=/api/auth/oauth; HttpOnly; SameSite=Lax${secureCookie(req) ? '; Secure' : ''}; Max-Age=${maxAge}`;
+}
+
+function foxccsRedirectUri(req) {
+  return `${oauthBase(req)}/api/auth/oauth/foxccs/callback`;
+}
+
+// 平台接口：act=login 换授权地址，act=callback 用授权码换第三方身份。
+async function foxccsApi(params) {
+  const query = new URLSearchParams({ appid: FOXCCS_APPID, appkey: FOXCCS_APPKEY, ...params });
+  const data = await fetchOAuthJson(`${FOXCCS_BASE}/connect.php?${query.toString()}`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (Number(data.code) !== 0) throw new Error(`foxccs ${params.act} failed: ${data.msg || data.code}`);
+  return data;
+}
+
+async function handleFoxccsStart(req, res, url) {
+  const type = String(url.searchParams.get('type') || '').trim().toLowerCase();
+  if (!foxccsConfigured() || !foxccsTypes().includes(type)) {
+    oauthRedirect(res, '/?oauth_error=not_configured');
+    return;
+  }
+  // bind=1：绑定模式，必须已登录本站账号，否则回调时无处可绑。
+  const bind = url.searchParams.get('bind') === '1';
+  if (bind) {
+    const token = extractAuthToken(req, url);
+    const account = token ? await STORES.adminStore.accountFromToken(token) : null;
+    if (!account) {
+      oauthRedirect(res, '/?oauth_error=login_required');
+      return;
+    }
+  }
+  const nonce = crypto.randomBytes(24).toString('hex');
+  let data;
+  try {
+    data = await foxccsApi({ act: 'login', type, redirect_uri: foxccsRedirectUri(req) });
+  } catch (error) {
+    console.warn(`[quying] foxccs start failed: ${error && error.message}`);
+    oauthRedirect(res, '/?oauth_error=failed');
+    return;
+  }
+  // 跳转地址由平台下发，只接受 https，避免被构造成站内跳转或明文跳转。
+  const target = String(data.url || '');
+  if (!/^https:\/\//i.test(target)) {
+    oauthRedirect(res, '/?oauth_error=failed');
+    return;
+  }
+  res.writeHead(302, {
+    Location: target,
+    'Set-Cookie': foxccsCookie(req, `${type}:${bind ? 1 : 0}:${nonce}`, 600),
+    'Cache-Control': 'no-store',
+  });
+  res.end();
+}
+
+async function handleFoxccsCallback(req, res, url) {
+  const cookie = parseCookies(req)[FOXCCS_COOKIE] || '';
+  const parts = cookie.split(':');
+  const type = parts[0] || '';
+  const bindIntent = parts[1] === '1';
+  const expected = parts[2] || '';
+  const given = String(url.searchParams.get('state') || '');
+  // 平台回调不带 state，用 start 阶段的 nonce Cookie 校验来源。
+  if (!expected || (given && !safeEqual(expected, given))) {
+    oauthRedirect(res, '/?oauth_error=state');
+    return;
+  }
+  const cbType = String(url.searchParams.get('type') || '').trim().toLowerCase();
+  if (cbType && cbType !== type) {
+    oauthRedirect(res, '/?oauth_error=state');
+    return;
+  }
+  if (!foxccsConfigured() || !foxccsTypes().includes(type)) {
+    oauthRedirect(res, '/?oauth_error=not_configured');
+    return;
+  }
+  const code = String(url.searchParams.get('code') || '');
+  if (!code) {
+    oauthRedirect(res, '/?oauth_error=denied');
+    return;
+  }
+  try {
+    const data = await foxccsApi({ act: 'callback', type, code });
+    const subject = String(data.social_uid || '').trim();
+    if (!subject) throw new Error('missing social_uid');
+    const provider = `foxccs_${type}`;
+    if (bindIntent) {
+      const token = extractAuthToken(req, url);
+      const account = token ? await STORES.adminStore.accountFromToken(token) : null;
+      if (!account) {
+        oauthRedirect(res, '/?oauth_error=login_required');
+        return;
+      }
+      await STORES.adminStore.bindOAuthAccount({ provider, subject, email: '', accountId: account.id });
+      oauthRedirect(res, '/?oauth=bound');
+      return;
+    }
+    // 平台不提供邮箱，身份必须先绑定到本站账号才能登录。
+    const bound = await STORES.adminStore.findOAuthAccount(provider, subject);
+    if (!bound) {
+      oauthRedirect(res, '/?oauth_error=not_bound');
+      return;
+    }
+    const result = await STORES.adminStore.loginOAuthAccount({
+      provider,
+      subject,
+      email: '',
+      emailVerified: false,
+      ua: String(req.headers['user-agent'] || ''),
+      ip: clientIp(req),
+    });
+    res.writeHead(302, {
+      Location: '/?oauth=ok',
+      'Set-Cookie': [foxccsCookie(req, '', 0), authCookie(req, result.token, AUTH_COOKIE_MAX_AGE)],
+      'Cache-Control': 'no-store',
+    });
+    res.end();
+  } catch (error) {
+    console.warn(`[quying] foxccs ${type} failed: ${error && error.message}`);
+    const codeName = (error && error.code) || '';
+    if (codeName === 'OAUTH_ALREADY_BOUND') { oauthRedirect(res, '/?oauth_error=already_bound'); return; }
+    if (codeName === 'OAUTH_DISABLED') { oauthRedirect(res, '/?oauth_error=disabled'); return; }
+    if (codeName === 'OAUTH_NOT_ACTIVATED') { oauthRedirect(res, '/?oauth_error=not_activated'); return; }
+    oauthRedirect(res, '/?oauth_error=failed');
+  }
+}
+
 // 只回显短的业务校验信息；SQL/驱动细节不外泄到前端。
 function adminErrorText(error) {
   const raw = String((error && error.message) || '').trim();
@@ -3184,6 +3341,42 @@ async function handleAccountAuth(req, res, p, url) {
   const oauthMatch = p.match(/^\/api\/auth\/oauth\/(google|github)\/(start|callback)$/);
   if (oauthMatch) {
     await handleOAuthFlow(req, res, url, oauthMatch[1], oauthMatch[2]);
+    return true;
+  }
+  // 狐狸聚合登录：start 换授权地址，callback 绑定或登录。
+  if (p === '/api/auth/oauth/foxccs/start' && method === 'GET') {
+    await handleFoxccsStart(req, res, url);
+    return true;
+  }
+  if (p === '/api/auth/oauth/foxccs/callback' && method === 'GET') {
+    await handleFoxccsCallback(req, res, url);
+    return true;
+  }
+  // 已绑定的第三方身份列表（仅本人可见）。
+  if (p === '/api/auth/oauth/bindings' && method === 'GET') {
+    const token = extractAuthToken(req, url);
+    const account = token ? await STORES.adminStore.accountFromToken(token) : null;
+    if (!account) { sendJson(res, 401, { ok: false, error: '未登录' }); return true; }
+    const bindings = await STORES.adminStore.listOAuthBindings(account.id);
+    sendJson(res, 200, { ok: true, bindings });
+    return true;
+  }
+  // 解绑：只能删掉属于当前账号的绑定记录。
+  if (p === '/api/auth/oauth/unbind' && method === 'POST') {
+    const token = extractAuthToken(req, url);
+    const account = token ? await STORES.adminStore.accountFromToken(token) : null;
+    if (!account) { sendJson(res, 401, { ok: false, error: '未登录' }); return true; }
+    const body = (await readJsonBody(req)) || {};
+    try {
+      await STORES.adminStore.unbindOAuthAccount({
+        provider: String(body.provider || ''),
+        subject: String(body.subject || ''),
+        accountId: account.id,
+      });
+      sendJson(res, 200, { ok: true });
+    } catch (error) {
+      sendJson(res, 400, { ok: false, error: String((error && error.message) || error) });
+    }
     return true;
   }
 
