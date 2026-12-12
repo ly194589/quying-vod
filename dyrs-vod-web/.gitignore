@@ -1,4 +1,5 @@
 .env*
+!.env.example
 .wrangler
 .dev.vars
 /public/assets

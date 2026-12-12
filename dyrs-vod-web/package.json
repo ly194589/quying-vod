@@ -13,7 +13,10 @@
     "live:refresh:dry": "node tools/refresh-live-sources.mjs --dry-run",
     "cf:assets": "node tools/sync-cf-assets.mjs",
     "cf:dev": "npm run cf:assets && wrangler dev",
-    "cf:deploy": "npm run cf:assets && wrangler deploy"
+    "cf:deploy": "npm run cf:assets && wrangler deploy",
+    "db:sync": "node tools/sync-platform-pg.mjs",
+    "db:backup": "node tools/backup-to-oss.mjs",
+    "db:restore": "node tools/restore-from-oss.mjs"
   },
   "license": "MIT",
   "dependencies": {
@@ -21,6 +24,7 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
+    "coze-coding-dev-sdk": "^0.7.32",
     "wrangler": "^4.168.0"
   }
 }

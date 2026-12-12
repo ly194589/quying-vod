@@ -21,6 +21,9 @@
 - `dyrs-vod-web/card-renew.mjs`：卡密/续期天数工具（`pg-store`、`server` 依赖）；`dyrs-vod-web/live-verify.mjs`：直播线路手工核验脚本；`dyrs-vod-web/worker.mjs`：Cloudflare Worker 独立入口
 - 根 `.coze` / `dyrs-vod-web/.coze`：Coze 平台入口（`project_type = "web"`，`preview_enable = "enabled"`，预览走 `[dev].run = bash dyrs-vod-web/run-preview.sh`；`[subprojects].path = ["dyrs-vod-web"]` 层入子项目，部署经 `build.sh` → `dist/run.sh -p 5000`，保留原 `sub_id = e6f311f5`）；正式生产部署仍走 Cloudflare Workers
 - `dyrs-vod-web/tools/import-neon-csv.mjs`：Neon 导出 CSV 全量备份导入本地 SQLite（按列名特征识别表，映射 auth_tokens→account_tokens、site_ads→ads、device_keys→card_devices、site_settings→settings；email_key/数值外键空串转 NULL；幂等可重跑）
+- `dyrs-vod-web/tools/sync-platform-pg.mjs`（`npm run db:sync`）：同样的 CSV 同步到平台 PostgreSQL，按主键 upsert
+- `dyrs-vod-web/tools/backup-to-oss.mjs`（`npm run db:backup`）/ `restore-from-oss.mjs`（`npm run db:restore`）：业务表 JSON 快照与对象存储之间的备份、恢复
+- `dyrs-vod-web/.env.example`：环境变量全量清单（入库）；`.env.local` 实际配置（gitignore），`run.sh` 启动时自动加载
 
 ## 关键入口
 - `/api/vod/list`、`/api/vod/search`、`/api/vod/detail`（别名 `/api.php/provide/vod`、`/vod`、`/`）：`ac=list|detail`、`t` 一级分类 1–5 或二级 MacCMS type_id（21/24/31/46…）、`year`、`wd`、`ids`；默认每页 40 条
@@ -151,6 +154,33 @@
 - 表名映射：`auth_tokens`→`account_tokens`、`site_ads`→`ads`、`device_keys`→`card_devices`、`site_settings`→`settings`
 - 8 张业务表（accounts/account_tokens/card_keys/card_devices/ads/settings/admin_sessions/pay_orders）已成功导入
 - `live_snapshots`（3.2MB JSON，11516 频道）因单条 SQL 大小限制无法通过 `exec_sql` 导入，需通过 Neon 控制台 SQL Editor 或 Node pg 脚本导入
+
+## 平台灾备环境（Cloudflare Workers 故障时接管）
+平台沙盒自带 PostgreSQL 与 S3 对象存储，作为 CF 瘫痪时的备用运行底座；数据写入由脚本同步，不依赖 Worker。
+
+### 数据库
+- 平台 PostgreSQL 由 `pg-store.mjs` 自动建表，共 15 张：accounts、account_tokens、account_oauth、card_keys、card_devices、admin_sessions、ads、settings、pay_orders、live_snapshots、live_custom_sources、manual_vods、vods、queries、health_check
+- 平台部署时自动注入 `PGDATABASE_URL` / `PGHOST` 等，`db-layer.mjs` 直接识别为 postgres，无需额外配置
+- 管理员后台密码与线上一致：`GSA3829YnfxEJ.w`（已验证 `settings.admin_password_hash` 可校验通过）
+- 数据同步：`npm run db:sync -- /tmp/neon-csv`（读 Neon 导出 CSV，按主键 upsert，幂等）。`accounts` 按 `username_key` 冲突处理，避免与平台已有 id 撞车；`card_devices` 主键是复合键 `(code, device_id)`
+- `vods` / `queries` 是缓存表，不导入，靠首次请求采集回填（实测单次列表采集约 3s 写入 PG）
+
+### 对象存储（数据库备份）
+- 平台注入 `COZE_BUCKET_ENDPOINT_URL` / `COZE_BUCKET_NAME`，SDK `coze-coding-dev-sdk` 的 `S3Storage` 直接可用（`devDependencies`，不进 `dist` 产物）
+- `npm run db:backup`：导出 10 张业务表为 JSON 快照上传到 `db-backups/quying-<时间戳>_<uuid>.json`（约 14KB）
+- `npm run db:restore`：默认取 `db-backups/` 下字典序最大快照，按主键 upsert 恢复；也可 `--key=...` 指定
+- 备份/恢复均已实测：上传 → `listFiles` → `readFile` 读回解析 → 恢复到平台 PG 全部通过
+
+### 环境变量
+- `dyrs-vod-web/.env.example` 是全量清单（入库）；`.env.local` 是实际配置（gitignore，不入库）
+- `run.sh` 启动时自动加载 `$SCRIPT_DIR/.env.local` 或上一级 `.env.local`（已存在的环境变量优先，不被文件覆盖）；`dist/run.sh` 因此能读到项目根的 `.env.local`
+- `run-preview.sh` 不加载 `.env.local`，用 `env -i` 显式传参，保持强制 SQLite
+- 平台缺失的 secret（`PAY_KEY`、`RESEND_API_KEY`、`DNSHE_TOKEN`、Google/GitHub OAuth）需在平台环境变量面板或 `.env.local` 填真实值，不能编造
+
+### 灾备切换验证（2026-12-12）
+- `bash dyrs-vod-web/dist/run.sh -p 5002` → `[quying] using external PostgreSQL`，健康检查 `store:"postgres"`、`hasDbEnv:true`
+- 管理员登录、后台概览、站点配置、账号创建/登录/续期/删除、带 token 片库列表（103866 条）、TVBox 配置全部正常
+- `REQUIRE_CARD=1` 时无 token 请求返回 401 `login_required`，与线上一致
 
 ## 用户偏好与长期约束
 - 源站停运、访问拦截、非 JSON、关键结构缺失一律视为故障并切换，绝不把错误响应伪造成成功数据
