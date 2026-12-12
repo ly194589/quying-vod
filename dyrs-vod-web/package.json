@@ -16,7 +16,9 @@
     "cf:deploy": "npm run cf:assets && wrangler deploy",
     "db:sync": "node tools/sync-platform-pg.mjs",
     "db:backup": "node tools/backup-to-oss.mjs",
-    "db:restore": "node tools/restore-from-oss.mjs"
+    "db:restore": "node tools/restore-from-oss.mjs",
+    "collect:platform": "node tools/collect-to-platform.mjs",
+    "collect:detail": "node tools/collect-to-platform.mjs --detail-only"
   },
   "license": "MIT",
   "dependencies": {

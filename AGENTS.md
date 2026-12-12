@@ -163,7 +163,17 @@
 - 平台部署时自动注入 `PGDATABASE_URL` / `PGHOST` 等，`db-layer.mjs` 直接识别为 postgres，无需额外配置
 - 管理员后台密码与线上一致：`GSA3829YnfxEJ.w`（已验证 `settings.admin_password_hash` 可校验通过）
 - 数据同步：`npm run db:sync -- /tmp/neon-csv`（读 Neon 导出 CSV，按主键 upsert，幂等）。`accounts` 按 `username_key` 冲突处理，避免与平台已有 id 撞车；`card_devices` 主键是复合键 `(code, device_id)`
-- `vods` / `queries` 是缓存表，不导入，靠首次请求采集回填（实测单次列表采集约 3s 写入 PG）
+- `vods` / `queries` 是缓存表，不导入（`vods` 只存下游采集结果）；由下面的采集工具主动灌入，不依赖 Web 请求触发
+
+### 片源与节目落地（平台侧全量采集）
+- 上游抓到的片源写 `vods`（列表元数据 + `detail_ready` 标记是否已含剧集/播放线路）、查询快照写 `queries`；直播节目写 `live_snapshots`（单行 JSON，含全部频道）
+- 采集逻辑统一由 `server.mjs` 的 `collectBatch`（列表，游标存 `settings.collect_cursor`）与 `fetchDetail`（详情）完成，工具只做驱动，不复刻上游适配
+- `npm run collect:platform -- --base=http://127.0.0.1:5002 --password=xxx [--pages=6] [--max-batches=N] [--reset] [--detail=N]`：循环调后台 `/api/admin/collect` 逐页灌列表；`--reset` 把游标重置到起点（直连数据库改 settings）；`--detail=N` 结束后用临时账号（跑完即删）对 `detail_ready=0` 的条目补详情，补详情必须用 `ids=` 参数（MacCMS 兼容接口，`id=` 会返回 `ids is required`）
+- `npm run collect:detail -- --base=... --password=xxx --detail=400`：只补详情（`--detail-only`），约 1.1 条/秒
+- 速度参考（单主机节流 400ms 限制下）：列表约 240 条/批（6 页 ≈ 9.6s），全量 8 个分类约 10300 页、4~5 小时；详情约 1.1 条/秒。列表采集与详情补全共用同一节流器，串行执行，不要同时开多个
+- 直播快照在服务冷启动首个请求时自动采集并落库（实测 3206 频道 / 数 MB），无需手工触发；`/api/live/warm` 可主动预热
+- 采集密钥通道：`POST /api/admin/collect` 除后台会话外也接受 `settings.collect_token`（后台「采集密钥」生成）或 Worker secret `COLLECT_TOKEN`，供外部定时任务在无管理员凭据时驱动采集
+- 详情补全的失败几乎都来自上游源不可用（如厂长源返回 `cz:all cz providers unavailable` 502），不是脚本问题；该源恢复后重跑 `npm run collect:detail` 即可补齐，`detail_ready=0` 的条目会一直留在候选集里
 
 ### 对象存储（数据库备份）
 - 平台注入 `COZE_BUCKET_ENDPOINT_URL` / `COZE_BUCKET_NAME`，SDK `coze-coding-dev-sdk` 的 `S3Storage` 直接可用（`devDependencies`，不进 `dist` 产物）
