@@ -19,7 +19,8 @@
     "db:restore": "node tools/restore-from-oss.mjs",
     "collect:platform": "node tools/collect-to-platform.mjs",
     "collect:detail": "node tools/collect-to-platform.mjs --detail-only",
-    "db:sync-main": "node tools/sync-from-main.mjs"
+    "db:sync-main": "node tools/sync-from-main.mjs",
+    "env:platform": "node tools/gen-platform-env.mjs"
   },
   "license": "MIT",
   "dependencies": {

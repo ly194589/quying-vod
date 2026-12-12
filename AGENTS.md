@@ -201,7 +201,14 @@
 - `dyrs-vod-web/.env.example` 是全量清单（入库）；`.env.local` 是实际配置（gitignore，不入库）
 - `run.sh` 启动时自动加载 `$SCRIPT_DIR/.env.local` 或上一级 `.env.local`（已存在的环境变量优先，不被文件覆盖）；`dist/run.sh` 因此能读到项目根的 `.env.local`
 - `run-preview.sh` 不加载 `.env.local`，用 `env -i` 显式传参，保持强制 SQLite
-- 平台缺失的 secret（`PAY_KEY`、`RESEND_API_KEY`、`DNSHE_TOKEN`、Google/GitHub OAuth）需在平台环境变量面板或 `.env.local` 填真实值，不能编造
+- 平台缺失的 secret 分两类处理：
+  - **能自有的 → `npm run env:platform`**（`tools/gen-platform-env.mjs`）生成 Coze 侧独立值，不覆盖已有非空项：
+    - `PAY_KEY`：32 字节随机 hex。签名链路可用，但与支付服务商 key 不一致，平台侧下单需重新与商户对账后才真正能付
+    - `COLLECT_TOKEN`：24 字节随机 hex，并同步写入平台库 `settings.collect_token`，让主站密钥在平台侧失效
+    - `EMAIL_VERIFY=0`（强制覆盖）：平台侧没有发信通道，开启会让注册卡在发信失败；关闭后注册直接激活（`emailVerified:true`、`pending:false`）
+    - `PUBLIC_URL`：传 `--public-url=https://<平台域名>` 写入，TVBox 配置的 api 地址即指向平台实例
+  - **必须真实凭据、无法生成 → 保持留空**：`RESEND_API_KEY`/`RESEND_FROM`、`DNSHE_TOKEN`/`DNSHE_MAILBOX_ID`、Google/GitHub 四个 OAuth secret（留空时 `/api/auth/oauth/providers` 返回 false，前端不显示第三方登录入口）
+- `run-preview.sh` 额外传 `EMAIL_VERIFY=0`，预览注册同样不依赖发信
 
 ### 灾备切换验证（2026-12-12）
 - `bash dyrs-vod-web/dist/run.sh -p 5002` → `[quying] using external PostgreSQL`，健康检查 `store:"postgres"`、`hasDbEnv:true`

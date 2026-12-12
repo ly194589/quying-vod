@@ -19,4 +19,5 @@ exec env -i \
   REQUIRE_CARD="$REQUIRE_CARD" \
   NODE_ENV="development" \
   SCHEDULED_COLLECT="0" \
+  EMAIL_VERIFY="0" \
   node "$SCRIPT_DIR/server.mjs"
