@@ -33,7 +33,8 @@
 - `/watch.m3u8`：网页点播代理清单（播放器只接触本站域名）；`/api/history`：观看记录（登录态）
 - `/api/auth/qr/new`、`/api/auth/qr/poll`：扫码登录会话创建与状态轮询（读写绕过 Hyperdrive 查询缓存）
 - `/api/auth/register|login|logout|renew`、`/api/auth/me`：账号注册/登录/登出/续期；注册需邮箱验证（Resend 发信），`POST /api/auth/verify-email`（6 位验证码）或 `GET /api/auth/verify-email?token=`（一键链接）完成验证，`POST /api/auth/resend-verification` 重发；网页用 HttpOnly Cookie `qy_auth`，TVBox 用 `?token=`、`X-Auth-Token` 或 `Authorization: Bearer`；鉴权顺序 `?token=` → `X-Auth-Token` → Bearer → `qy_auth` Cookie。`/api/auth/me` 返回三态错误码：`login_required`（未登录）/ `account_unauthorized`（账号未授权）/ `authorized`
-- `/api/auth/oauth/providers`：返回 Google / GitHub 是否已配置；`/api/auth/oauth/<provider>/start|callback`：第三方一键登录授权与回调（state 校验，仅登录已有账号）
+- `/api/auth/oauth/providers`：返回 Google / GitHub / 聚合登录（`agg`）是否已配置，并用 `aggTypes` 列出可用平台；`/api/auth/oauth/<provider>/start|callback`：第三方一键登录授权与回调（state 校验）；聚合登录为 `/api/auth/oauth/agg/start?type=qq|wx|...`
+- 聚合登录（`u.foxccs.com`）：`AGG_APPID`+`AGG_APPKEY` 配好后启用，`AGG_TYPES` 决定展示哪些平台；回调不透传 state，改用 start 时种下的 `agg_<type>` cookie 校验；聚合不返回邮箱，用 `<type><uid 前 10 位>@agg.local` 合成占位地址走统一建号/绑定逻辑
 - `/api/card/verify?code=`：激活码有效性查询（只查不核销）；卡密仅用于注册/续期激活
 - `/api/health`：健康检查
 
@@ -89,6 +90,9 @@
 - `EMAIL_VERIFY`：默认开启；设 `0` 关闭注册邮箱验证（仅本地调试/应急）
 - `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`：Google OAuth 客户端（Worker secret）；两者都配置后登录弹窗显示「Google 一键登录」，回调地址为 `<站点>/api/auth/oauth/google/callback`
 - `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`：GitHub OAuth App（Worker secret）；回调地址为 `<站点>/api/auth/oauth/github/callback`
+- `AGG_APPID` / `AGG_APPKEY`：聚合登录（`https://u.foxccs.com`）的应用凭据，两者都配置后登录弹窗按 `AGG_TYPES` 展示 QQ/微信等入口；回调地址为 `<站点>/api/auth/oauth/agg/callback`
+- `AGG_TYPES`：聚合登录可展示的平台白名单，逗号分隔，默认 `qq,wx`；支持 qq/wx/alipay/sina/baidu/douyin/huawei/google/microsoft/dingtalk/feishu/wework/gitee/github
+- `AGG_BASE`：聚合登录服务地址，默认 `https://u.foxccs.com`
 - `OAUTH_BASE_URL`：OAuth 回调站点覆盖，默认取 `PUBLIC_URL` 或请求 Host；反向代理域名不一致时使用
 - 第三方登录只匹配已有账号（身份绑定或邮箱一致），不会自动建号；未注册邮箱提示先用激活码注册
 - `DNSHE_TOKEN`：DNSHE 邮箱（mail.v.cd）OpenAPI Token（Worker secret），与 `DNSHE_MAILBOX_ID` 同时配置后作为首选发信通道

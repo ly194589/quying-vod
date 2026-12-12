@@ -1192,6 +1192,7 @@ table.docs tr.docs-group td { background: var(--bg-soft); color: var(--text-dim)
 }
 .oauth-mark.google { background: #fff; color: #4285f4; }
 .oauth-mark.github { background: #f0f0f0; color: #111; }
+.oauth-mark.agg { background: #eaf3ff; color: #2f6fed; }
 @media (max-width: 520px) {
   .modal-card:has(.auth-form) { padding: 0; }
   .auth-form { width: 100%; padding: 24px 20px 22px; border-radius: 18px; }

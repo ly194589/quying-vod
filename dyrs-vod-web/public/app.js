@@ -103,7 +103,9 @@
   // ---- 账号：HttpOnly Cookie 会话 + 登录/注册弹窗 ----
   let auth = null;
   // 第三方登录入口开关：由服务端 /api/auth/oauth/providers 决定，未配置时隐藏按钮。
-  let oauthConfig = { google: false, github: false };
+  let oauthConfig = { google: false, github: false, agg: false, aggTypes: [] };
+  const AGG_LABELS = { qq: 'QQ', wx: '微信', alipay: '支付宝', sina: '微博', baidu: '百度', douyin: '抖音', huawei: '华为', google: 'Google', microsoft: '微软', dingtalk: '钉钉', feishu: '飞书', wework: '企业微信', gitee: 'Gitee', github: 'GitHub' };
+  const AGG_MARKS = { qq: 'Q', wx: '微', alipay: '支', sina: '博', baidu: '百', douyin: '抖' };
 
   async function refreshOAuthProviders() {
     try {
@@ -111,7 +113,12 @@
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.ok && data.providers) {
-        oauthConfig = { google: Boolean(data.providers.google), github: Boolean(data.providers.github) };
+        oauthConfig = {
+          google: Boolean(data.providers.google),
+          github: Boolean(data.providers.github),
+          agg: Boolean(data.providers.agg),
+          aggTypes: Array.isArray(data.aggTypes) ? data.aggTypes : [],
+        };
       }
     } catch { /* 忽略：未配置或离线时只保留账号密码登录 */ }
   }
@@ -1141,7 +1148,8 @@
       }
       const submit = el('button', { class: 'btn auth-submit', type: 'submit' }, tab === 'login' ? '登录' : '注册并发送验证');
       children.push(submit, err);
-      if (oauthConfig.google || oauthConfig.github) {
+      const aggTypes = Array.isArray(oauthConfig.aggTypes) ? oauthConfig.aggTypes : [];
+      if (oauthConfig.google || oauthConfig.github || (oauthConfig.agg && aggTypes.length)) {
         children.push(el('div', { class: 'auth-divider' }, '或使用第三方账号'));
         const row = el('div', { class: 'oauth-row' });
         if (oauthConfig.google) {
@@ -1153,6 +1161,14 @@
           row.appendChild(el('a', { class: 'oauth-btn', href: '/api/auth/oauth/github/start' }, [
             el('span', { class: 'oauth-mark github' }, 'GH'), 'GitHub',
           ]));
+        }
+        if (oauthConfig.agg) {
+          for (const type of aggTypes) {
+            row.appendChild(el('a', { class: 'oauth-btn', href: `/api/auth/oauth/agg/start?type=${encodeURIComponent(type)}` }, [
+              el('span', { class: 'oauth-mark agg' }, AGG_MARKS[type] || type.slice(0, 2).toUpperCase()),
+              AGG_LABELS[type] || type,
+            ]));
+          }
         }
         children.push(row);
       }

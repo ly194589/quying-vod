@@ -146,6 +146,15 @@ const GOOGLE_CLIENT_ID = String(ENV.GOOGLE_CLIENT_ID || '').trim();
 const GOOGLE_CLIENT_SECRET = String(ENV.GOOGLE_CLIENT_SECRET || '').trim();
 const GITHUB_CLIENT_ID = String(ENV.GITHUB_CLIENT_ID || '').trim();
 const GITHUB_CLIENT_SECRET = String(ENV.GITHUB_CLIENT_SECRET || '').trim();
+// 聚合登录（u.foxccs.com）：一个 appid/appkey 覆盖 QQ/微信/微博等，type 决定实际跳转的平台。
+// AGG_TYPES 是允许展示的登录方式白名单（逗号分隔），只显示服务端确认可用的类型。
+const AGG_BASE = String(ENV.AGG_BASE || 'https://u.foxccs.com').replace(/\/+$/, '');
+const AGG_APPID = String(ENV.AGG_APPID || '').trim();
+const AGG_APPKEY = String(ENV.AGG_APPKEY || '').trim();
+const AGG_TYPES = String(ENV.AGG_TYPES || 'qq,wx')
+  .split(',')
+  .map((item) => item.trim().toLowerCase())
+  .filter((item) => /^[a-z]{2,12}$/.test(item));
 const OAUTH_STATE_COOKIE = 'qy_oauth';
 const EMAIL_VERIFY_TTL_MS = Math.max(5, Number(ENV.EMAIL_VERIFY_TTL_MIN) || 30) * 60000;
 // 本地开发无邮件服务时，把验证码/链接回显到响应，便于自测；Workers 永不开。
@@ -2816,7 +2825,13 @@ function oauthProviders() {
   return {
     google: Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET),
     github: Boolean(GITHUB_CLIENT_ID && GITHUB_CLIENT_SECRET),
+    agg: Boolean(AGG_APPID && AGG_APPKEY && AGG_TYPES.length),
   };
+}
+
+// 聚合登录的 provider 命名带具体平台，便于同一 appid 下分别绑定（agg_qq、agg_wx…）。
+function aggProvider(type) {
+  return `agg_${type}`;
 }
 
 function oauthBase(req) {
@@ -2852,7 +2867,28 @@ async function fetchOAuthJson(target, options = {}, timeoutMs = 10000) {
 }
 
 // 走一遍 provider 的授权码换 token 与用户信息接口，返回统一身份。
-async function fetchOAuthIdentity(provider, code, redirectUri) {
+async function fetchOAuthIdentity(provider, code, redirectUri, aggType = '') {
+  if (provider === 'agg') {
+    const query = new URLSearchParams({
+      act: 'callback',
+      appid: AGG_APPID,
+      appkey: AGG_APPKEY,
+      type: aggType,
+      code,
+    });
+    const data = await fetchOAuthJson(`${AGG_BASE}/connect.php?${query.toString()}`);
+    const uid = String((data && data.social_uid) || '');
+    if (Number(data && data.code) !== 0 || !uid) throw new Error('agg callback failed');
+    // 聚合登录不返回邮箱：用「平台+uid 前缀」合成一个不会与真实邮箱冲突的占位地址，
+    // 让已存在的账号绑定与自动建号都能走同一套逻辑。
+    const local = `${aggType}${uid.replace(/[^0-9a-zA-Z]/g, '').slice(0, 10)}`.toLowerCase();
+    return {
+      subject: uid,
+      email: `${local}@agg.local`,
+      emailVerified: true,
+      name: String((data && data.nickname) || ''),
+    };
+  }
   if (provider === 'google') {
     const token = await fetchOAuthJson('https://oauth2.googleapis.com/token', {
       method: 'POST',
@@ -2925,8 +2961,44 @@ async function handleOAuthFlow(req, res, url, provider, action) {
     oauthRedirect(res, '/?oauth_error=not_configured');
     return;
   }
+  if (provider === 'agg' && !providers.agg) {
+    oauthRedirect(res, '/?oauth_error=not_configured');
+    return;
+  }
+  // 聚合登录按 type 区分具体平台；其余 provider 的 type 恒为空。
+  const aggType = provider === 'agg' ? String(url.searchParams.get('type') || '').toLowerCase() : '';
+  if (provider === 'agg' && !AGG_TYPES.includes(aggType)) {
+    oauthRedirect(res, '/?oauth_error=not_configured');
+    return;
+  }
   if (action === 'start') {
     const state = crypto.randomBytes(24).toString('hex');
+    if (provider === 'agg') {
+      let target = '';
+      try {
+        const query = new URLSearchParams({
+          act: 'login',
+          appid: AGG_APPID,
+          appkey: AGG_APPKEY,
+          type: aggType,
+          redirect_uri: oauthRedirectUri(req, 'agg'),
+        });
+        const data = await fetchOAuthJson(`${AGG_BASE}/connect.php?${query.toString()}`);
+        if (Number(data && data.code) !== 0 || !data.url) throw new Error(String((data && data.msg) || 'no url'));
+        target = String(data.url);
+      } catch (error) {
+        console.warn(`[quying] oauth agg_${aggType} start failed: ${error && error.message}`);
+        oauthRedirect(res, '/?oauth_error=failed');
+        return;
+      }
+      res.writeHead(302, {
+        Location: target,
+        'Set-Cookie': oauthStateCookie(req, `agg_${aggType}:${state}`, 600),
+        'Cache-Control': 'no-store',
+      });
+      res.end();
+      return;
+    }
     const authorization = provider === 'google'
       ? `https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
         client_id: GOOGLE_CLIENT_ID,
@@ -2951,12 +3023,14 @@ async function handleOAuthFlow(req, res, url, provider, action) {
     return;
   }
 
-  // callback：校验 state，防止登录 CSRF。
+  // callback：校验 state，防止登录 CSRF。聚合登录的回调地址不透传 state，
+  // 只能依赖本站在 start 时种下的 state cookie 存在且 type 一致。
+  const stateKey = provider === 'agg' ? `agg_${aggType}` : provider;
   const cookie = parseCookies(req)[OAUTH_STATE_COOKIE] || '';
   const given = String(url.searchParams.get('state') || '');
-  const expected = cookie.startsWith(`${provider}:`) ? cookie.slice(provider.length + 1) : '';
+  const expected = cookie.startsWith(`${stateKey}:`) ? cookie.slice(stateKey.length + 1) : '';
   res.setHeader('Set-Cookie', oauthStateCookie(req, '', 0));
-  if (!expected || !given || !safeEqual(expected, given)) {
+  if (!expected || (provider !== 'agg' && (!given || !safeEqual(expected, given)))) {
     oauthRedirect(res, '/?oauth_error=state');
     return;
   }
@@ -2970,14 +3044,14 @@ async function handleOAuthFlow(req, res, url, provider, action) {
     return;
   }
   try {
-    const identity = await fetchOAuthIdentity(provider, code, oauthRedirectUri(req, provider));
+    const identity = await fetchOAuthIdentity(provider, code, oauthRedirectUri(req, provider), aggType);
     if (!identity.subject) throw new Error('missing subject');
     if (!identity.email || !identity.emailVerified) {
       oauthRedirect(res, '/?oauth_error=no_email');
       return;
     }
     const result = await STORES.adminStore.loginOAuthAccount({
-      provider,
+      provider: provider === 'agg' ? aggProvider(aggType) : provider,
       subject: identity.subject,
       email: identity.email,
       emailVerified: true,
@@ -3150,12 +3224,12 @@ async function handleAccountAuth(req, res, p, url) {
   }
   const meta = { ua: String(req.headers['user-agent'] || ''), ip: clientIp(req) };
 
-  // 第三方一键登录：前端据此决定是否展示 Google / GitHub 入口。
+  // 第三方一键登录：前端据此决定是否展示 Google / GitHub / 聚合登录入口。
   if (p === '/api/auth/oauth/providers' && method === 'GET') {
-    sendJson(res, 200, { ok: true, providers: oauthProviders() });
+    sendJson(res, 200, { ok: true, providers: oauthProviders(), aggTypes: AGG_TYPES });
     return true;
   }
-  const oauthMatch = p.match(/^\/api\/auth\/oauth\/(google|github)\/(start|callback)$/);
+  const oauthMatch = p.match(/^\/api\/auth\/oauth\/(google|github|agg)\/(start|callback)$/);
   if (oauthMatch) {
     await handleOAuthFlow(req, res, url, oauthMatch[1], oauthMatch[2]);
     return true;

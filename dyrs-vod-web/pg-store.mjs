@@ -1163,7 +1163,7 @@ export class PgAdminStore {
 
   // 第三方登录：仅允许已存在（身份已绑定或邮箱匹配）的账号，不自动建号。
   async loginOAuthAccount({ provider, subject, email, emailVerified = false, ua, ip } = {}) {
-    const prov = /^(google|github)$/.test(String(provider)) ? String(provider) : '';
+    const prov = /^(google|github|agg_[a-z]{2,12})$/.test(String(provider)) ? String(provider) : '';
     const sub = str(subject, 128);
     if (!prov || !sub) throw new Error('第三方账号信息不完整');
     const emailValue = emailVerified ? normalizeEmail(email) : '';
