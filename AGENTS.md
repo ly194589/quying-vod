@@ -54,6 +54,7 @@
 - 分类：厂长 `type_id` 1–5 与我方一级分类一一对应，列表行经 `CZ_LEAF_TO_HEADLINE` 归一；子分类与年份筛选回退暴风
 - 双源播放：详情与 `/play.m3u8` 的分组来自同一个 `playGroupsFor()`——「趣影一线」= 条目自身来源，「趣影二线」= 另一采集源对位的同片线路；两源按片名（忽略大小写与空格）+ 年份对位，对位不到就只有一线。剧集序号 `p` 是跨线路的全局连续序号，详情展示与播放解析必须用同一份分组，否则序号错位
 - 全部失败：浏览器文档导航回 `/?error=playback` 并提示“所有播放源暂不可用”；API、TVBox、`/resolve` 返回 HTTP 502 JSON
+- 502 的对外文案固定为 `片源暂时不可用，请稍后重试`（`SOURCE_DOWN_MESSAGE`），上游内部错误（如 `cz:all cz providers unavailable`）只进服务端日志，不透传给用户；前端 `friendlyDetailError()` 再兜一层，GET 请求遇 5xx 自动重试一次
 - 海报代理：图床冷缓存时首字节常见 3~10 秒，海报回源单独用 `IMAGE_TIMEOUT_MS`（默认 20000），不复用 5 秒的接口 deadline；回源超时/网络错误时 302 让浏览器直接取图床（图床带 24h 缓存且允许跨域），只有图床明确返回 4xx 才回 404
 - 点播媒体跨源 302：媒体 CDN 会把分片跳到另一个 CDN 域名（厂长 `xgplay*.dibgrt.com` → `*.zhuihuidian.icu`），运行时默认只跟随同源跳转，不放行就整条线 502。`fetchVodPlaylist` 与 `/vod-seg`、`/vod-key` 必须传 `redirectAllowed: (next) => vodUrlAllowed(next.toString())`，与直播路径的 `liveUrlAllowed` 一致——跳转目标仍要过公网校验，避免借重定向打内网
 

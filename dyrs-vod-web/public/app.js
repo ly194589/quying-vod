@@ -208,6 +208,11 @@
           openAuthModal('login', wasAuthed ? '账号未授权' : '暂未登陆账号');
           throw new Error(wasAuthed ? '账号未授权：账号已过期或未开通授权，请重新登录或续期' : '暂未登陆账号：请先登录授权账号');
         }
+        // 上游抖动时 502/503 常见，GET 再给一次机会（详情/列表都受益）。
+        if (res.status >= 500 && attempt < attempts) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          continue;
+        }
         if (!res.ok || (data && data.ok === false)) {
           const msg = (data && data.error) || (data && data.msg) || `HTTP ${res.status}`;
           const error = new Error(msg);
@@ -1006,6 +1011,13 @@
     }).filter((s) => s.episodes.length);
   }
 
+  // 上游源站内部错误（如 cz:all cz providers unavailable）不该原样展示给用户。
+  function friendlyDetailError(e) {
+    const raw = String((e && e.message) || e || '');
+    if (/unavailable|providers|cz:|\b5\d\d\b|timeout/i.test(raw) || !raw) return '片源暂时不可用，请稍后重试';
+    return raw;
+  }
+
   async function openDetail(vodId) {
     modal.classList.remove('hidden');
     clear(modalCard);
@@ -1018,7 +1030,7 @@
     } catch (e) {
       clear(modalCard);
       modalCard.appendChild(el('div', { style: 'padding:40px' }, [
-        banner('err', `详情加载失败：${e.message}`),
+        banner('err', `详情加载失败：${friendlyDetailError(e)}`),
         el('div', { style: 'margin-top:16px; text-align:center' }, [
           el('button', { class: 'btn', onclick: () => openDetail(vodId) }, '重试'),
         ]),

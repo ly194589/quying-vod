@@ -189,6 +189,8 @@ const TTL = {
   tvbox: 3600000,
 };
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+// 上游全挂时对外的统一文案：不把源站内部错误（如 cz:all cz providers unavailable）暴露给用户。
+const SOURCE_DOWN_MESSAGE = '片源暂时不可用，请稍后重试';
 const LIVE_FETCH_TIMEOUT_MS = Math.max(1000, Number(ENV.LIVE_FETCH_TIMEOUT_MS) || 20000);
 // 直播快照缓存 24 小时，并持久化到数据库：冷启动/跨实例直接读库，避免每次全量回源采集。
 const LIVE_CACHE_TTL_MS = Math.max(0, Number(ENV.LIVE_CACHE_TTL_MS ?? '86400000') || 0);
@@ -5227,7 +5229,7 @@ async function handleRequest(req, res) {
       return;
     } catch (e) {
       console.warn(`[quying] detail 502 ids=${(url.searchParams.get('ids') || '').slice(0, 120)}: ${String((e && e.message) || e)}`);
-      sendJson(res, 502, { code: 0, msg: String(e.message || e), list: [] });
+      sendJson(res, 502, { code: 0, msg: SOURCE_DOWN_MESSAGE, list: [] });
       return;
     }
   }
@@ -5272,7 +5274,7 @@ async function handleRequest(req, res) {
       }), { sMaxAge: 300 });
       return;
     } catch (e) {
-      sendJson(res, 502, { code: 0, msg: String(e.message || e), list: [], class: CLASSES });
+      sendJson(res, 502, { code: 0, msg: SOURCE_DOWN_MESSAGE, list: [], class: CLASSES });
       return;
     }
   }
