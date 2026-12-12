@@ -345,12 +345,31 @@ function sendJsonCacheable(res, status, data, { maxAge = 30, sMaxAge = 900, stal
 }
 
 // Public base URL for client-facing links. The upstream origin never leaks.
+function isPublicHost(host) {
+  const name = String(host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+  if (!name || !name.includes('.')) return false;
+  if (name === 'localhost' || name === '0.0.0.0' || /^127\./.test(name)) return false;
+  if (/^10\./.test(name) || /^192\.168\./.test(name) || /^169\.254\./.test(name)) return false;
+  const second = /^172\.(\d+)\./.exec(name);
+  if (second && Number(second[1]) >= 16 && Number(second[1]) <= 31) return false;
+  return true;
+}
+
+function originFromBrowserHeaders(req) {
+  const raw = String(req.headers.origin || req.headers.referer || '').trim();
+  if (!raw) return '';
+  try { const u = new URL(raw); return `${u.protocol}//${u.host}`; } catch { return ''; }
+}
+
 function publicBase(req) {
   if (PUBLIC_URL) return PUBLIC_URL;
-  const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-  if (!host) return '';
-  const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
-  return `${proto}://${host}`;
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http';
+  for (const host of requestHosts(req)) {
+    if (isPublicHost(host)) return `${proto}://${host}`;
+  }
+  // 代理把回环/内网地址写进 Host 时，用浏览器带来的 Origin/Referer 还原对外地址；
+  // 都拿不到就返回空串，让调用方拼成同源相对路径。
+  return originFromBrowserHeaders(req);
 }
 
 function imageHostAllowed(hostname) {
@@ -2666,17 +2685,23 @@ function readJsonBody(req, limit = 64 * 1024) {
   });
 }
 
+function requestHosts(req) {
+  return [req.headers['x-forwarded-host'], req.headers.host]
+    .flatMap((v) => String(v || '').split(','))
+    .map((v) => v.trim())
+    .filter(Boolean);
+}
+
 function sameOrigin(req) {
   const origin = req.headers.origin;
   // 浏览器同源请求（含 fetch 的 PUT/POST）一定带 Origin，缺失即视为不可信
   if (!origin) return false;
   try {
-    const host = String(req.headers.host || '');
-    const originHost = new URL(origin).host;
-    // 标准同源检查
-    if (originHost === host) return true;
-    // 预览环境：允许 *.dev.coze.site 域名（平台预览域名）
-    if (/\.dev\.coze\.site$/.test(originHost)) return true;
+    const originUrl = new URL(origin);
+    // 平台/反向代理会把 Host 改写成内网地址，x-forwarded-host 才是对外主机名
+    if (requestHosts(req).includes(originUrl.host)) return true;
+    // 平台托管域名：预览（*.dev.coze.site）与部署实例（*.coze.site）同为代理改写 Host
+    if (/(^|\.)coze\.site$/i.test(originUrl.hostname)) return true;
     return false;
   } catch { return false; }
 }
