@@ -267,6 +267,22 @@ export class CatalogStore {
     } else if (rule.kind === 'praise') {
       where.push(`${score} >= 6`);
       order = `${hits} DESC, vod_id ASC`;
+    } else if (rule.kind === 'hot') {
+      where.push('1 = 1');
+      order = `${hits} DESC, vod_id ASC`;
+    } else if (rule.kind === 'latest') {
+      where.push('1 = 1');
+      order = `json_extract(payload_json,'$.vod_time') DESC, vod_id ASC`;
+    } else if (rule.kind === 'type') {
+      const typeIds = (rule.typeIds || []).slice(0, 12).map(text).filter(Boolean);
+      if (!typeIds.length) return { page: 1, pagecount: 1, total: 0, list: [] };
+      where.push(`type_id IN (${typeIds.map(() => '?').join(',')})`);
+      for (const t of typeIds) params.push(t);
+    } else if (rule.kind === 'classic') {
+      const maxYear = Number(rule.maxYear) || 2015;
+      where.push(`CAST(json_extract(payload_json,'$.vod_year') AS INTEGER) <= ?`);
+      params.push(maxYear);
+      where.push(`${score} > 0`);
     } else if (rule.kind === 'series') {
       const keywords = (rule.keywords || []).slice(0, 10);
       if (!keywords.length) return { page: 1, pagecount: 1, total: 0, list: [] };

@@ -797,6 +797,31 @@ table.docs tr.docs-group td { background: var(--bg-soft); color: var(--text-dim)
 .footer { text-align: center; padding: 30px 20px; color: var(--text-dim); font-size: 12px; border-top: 1px solid var(--border); margin-top: 30px; }
 
 /* ---- 创意频道 ---- */
+.channel-group-title {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 30px 0 14px;
+}
+.channel-group-title:first-child { margin-top: 0; }
+.channel-group-title h3 {
+  margin: 0;
+  font-size: 19px;
+  letter-spacing: 0.5px;
+  position: relative;
+  padding-left: 12px;
+}
+.channel-group-title h3::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--accent), rgba(201, 163, 92, 0.2));
+}
+.channel-group-title .hint { font-size: 12px; color: var(--text-dim); }
 .channel-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
@@ -1164,6 +1189,8 @@ table.docs tr.docs-group td { background: var(--bg-soft); color: var(--text-dim)
 .auth-divider { display: flex; align-items: center; gap: 12px; margin: 4px 0; color: var(--text-dim); font-size: 12px; }
 .auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 .oauth-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 10px; }
+/* 聚合登录渠道多（14 个），固定最小宽度自动换行，避免挤成一排等分窄格 */
+.oauth-row.foxccs-row { grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); margin-top: 10px; }
 .oauth-btn {
   display: inline-flex;
   align-items: center;
@@ -1192,7 +1219,26 @@ table.docs tr.docs-group td { background: var(--bg-soft); color: var(--text-dim)
 }
 .oauth-mark.google { background: #fff; color: #4285f4; }
 .oauth-mark.github { background: #f0f0f0; color: #111; }
-.oauth-mark.agg { background: #eaf3ff; color: #2f6fed; }
+.oauth-mark.foxccs { background: rgba(201, 163, 92, 0.16); color: var(--accent); }
+.oauth-mark.foxccs.qq { background: rgba(77, 171, 247, 0.18); color: #4dabf7; }
+.oauth-mark.foxccs.wx { background: rgba(38, 198, 106, 0.18); color: #26c66a; }
+.oauth-mark.foxccs.sina { background: rgba(230, 50, 50, 0.18); color: #e63232; }
+.oauth-mark.foxccs.baidu { background: rgba(49, 120, 255, 0.18); color: #3178ff; }
+.oauth-mark.foxccs.douyin { background: rgba(22, 22, 22, 0.6); color: #f2f2f2; }
+.oauth-mark.foxccs.gitee { background: rgba(194, 65, 12, 0.2); color: #c2410c; }
+.oauth-mark.foxccs.github { background: #f0f0f0; color: #111; }
+.acct-bind-list { display: flex; flex-direction: column; gap: 8px; }
+.acct-bind-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.acct-bind-name { font-size: 13.5px; font-weight: 600; color: var(--text); }
 @media (max-width: 520px) {
   .modal-card:has(.auth-form) { padding: 0; }
   .auth-form { width: 100%; padding: 24px 20px 22px; border-radius: 18px; }

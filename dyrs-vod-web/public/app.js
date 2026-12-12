@@ -103,9 +103,7 @@
   // ---- 账号：HttpOnly Cookie 会话 + 登录/注册弹窗 ----
   let auth = null;
   // 第三方登录入口开关：由服务端 /api/auth/oauth/providers 决定，未配置时隐藏按钮。
-  let oauthConfig = { google: false, github: false, agg: false, aggTypes: [] };
-  const AGG_LABELS = { qq: 'QQ', wx: '微信', alipay: '支付宝', sina: '微博', baidu: '百度', douyin: '抖音', huawei: '华为', google: 'Google', microsoft: '微软', dingtalk: '钉钉', feishu: '飞书', wework: '企业微信', gitee: 'Gitee', github: 'GitHub' };
-  const AGG_MARKS = { qq: 'Q', wx: '微', alipay: '支', sina: '博', baidu: '百', douyin: '抖' };
+  let oauthConfig = { google: false, github: false, foxccs: false, foxccsTypes: [] };
 
   async function refreshOAuthProviders() {
     try {
@@ -113,11 +111,12 @@
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.ok && data.providers) {
+        const types = Array.isArray(data.providers.foxccsTypes) ? data.providers.foxccsTypes : [];
         oauthConfig = {
           google: Boolean(data.providers.google),
           github: Boolean(data.providers.github),
-          agg: Boolean(data.providers.agg),
-          aggTypes: Array.isArray(data.aggTypes) ? data.aggTypes : [],
+          foxccs: Boolean(data.providers.foxccs) && types.length > 0,
+          foxccsTypes: types.map((item) => ({ type: String(item.type || ''), label: String(item.label || item.type || '') })).filter((item) => item.type),
         };
       }
     } catch { /* 忽略：未配置或离线时只保留账号密码登录 */ }
@@ -131,6 +130,9 @@
     no_account: '第三方账号注册失败，请稍后重试',
     not_activated: '账号未激活或已过期，请使用激活码续期',
     disabled: '账号已停用',
+    not_bound: '该第三方账号尚未绑定本站账号，请先在账号中心绑定',
+    already_bound: '该第三方账号已绑定到其他本站账号',
+    login_required: '请先登录本站账号再操作',
     failed: '第三方登录失败，请稍后重试',
   };
 
@@ -650,7 +652,9 @@
     try {
       const path = params && params.section
         ? `/api/vod/kan?section=${encodeURIComponent(params.section)}&limit=${encodeURIComponent(params.limit || 12)}`
-        : `/api/vod/list?${new URLSearchParams({ pg: '1', ...params }).toString()}`;
+        : params && params.channel
+          ? `/api/vod/channel?id=${encodeURIComponent(params.channel)}&pg=1`
+          : `/api/vod/list?${new URLSearchParams({ pg: '1', ...params }).toString()}`;
       const data = await api(path);
       const list = (Array.isArray(data.list) ? data.list : []).slice(0, 12);
       if (!list.length) { wrap.remove(); return; }
@@ -677,14 +681,7 @@
         el('button', { class: 'portal-more', onclick: () => setView('channels') }, '全部频道'),
       ]));
       const grid = el('div', { class: 'portal-grid channel-preview-grid' });
-      list.forEach((c) => {
-        grid.appendChild(el('div', { class: 'channel-card channel-mini', onclick: () => openChannel(c) }, [
-          el('div', { class: 'channel-icon' }, c.icon || '🎬'),
-          el('div', { class: 'channel-name' }, c.name),
-          el('div', { class: 'channel-desc' }, c.desc || ''),
-          el('div', { class: 'channel-more' }, '进入专题 →'),
-        ]));
-      });
+      list.forEach((c) => grid.appendChild(channelCardEl(c, true)));
       wrap.appendChild(grid);
     } catch {
       wrap.remove();
@@ -739,6 +736,11 @@
         ['电影推荐', '热门电影推荐', { section: 'movie', limit: 12 }],
         ['综艺推荐', '热门综艺推荐', { section: 'variety', limit: 12 }],
         ['动漫推荐', '热门动漫推荐', { section: 'anime', limit: 12 }],
+        ['高分佳作', '只收录有明确评分的佳作', { channel: 'score' }],
+        ['科幻冒险', '太空、未来与未知想象', { channel: 'type-scifi' }],
+        ['经典老片', '千禧年前后的口碑旧时光', { channel: 'classic' }],
+        ['最近热更', '按更新时间排序的新片新剧', { channel: 'latest' }],
+        ['短剧速看', '碎片时间也能追的短剧', { channel: 'type-short' }],
       ];
       for (const [title, desc, params] of sections) {
         await loadPortalSection(title, desc, params);
@@ -908,6 +910,15 @@
   }
 
   // ---- 创意频道 ----
+  function channelCardEl(c, mini) {
+    return el('div', { class: 'channel-card' + (mini ? ' channel-mini' : ''), onclick: () => openChannel(c) }, [
+      el('div', { class: 'channel-icon' }, c.icon || '🎬'),
+      el('div', { class: 'channel-name' }, c.name),
+      el('div', { class: 'channel-desc' }, c.desc || ''),
+      el('div', { class: 'channel-more' }, mini ? '进入专题 →' : '进入频道 →'),
+    ]);
+  }
+
   function renderChannels() {
     clear(app);
     app.appendChild(el('section', { class: 'hero' }, [
@@ -919,16 +930,27 @@
     wrap.appendChild(spinner());
     api('/api/vod/channels').then((data) => {
       clear(wrap);
-      const grid = el('div', { class: 'channel-grid' });
-      (Array.isArray(data.list) ? data.list : []).forEach((c) => {
-        grid.appendChild(el('div', { class: 'channel-card', onclick: () => openChannel(c) }, [
-          el('div', { class: 'channel-icon' }, c.icon || '🎬'),
-          el('div', { class: 'channel-name' }, c.name),
-          el('div', { class: 'channel-desc' }, c.desc || ''),
-          el('div', { class: 'channel-more' }, '进入频道 →'),
+      const list = Array.isArray(data.list) ? data.list : [];
+      if (!list.length) {
+        wrap.appendChild(el('div', { class: 'empty' }, '暂无频道，稍后再来看看'));
+        return;
+      }
+      // 按栏目分组展示：为你精选 / 系列宇宙 / 明星专场 / 类型片单 / 动漫短剧。
+      const groups = new Map();
+      for (const c of list) {
+        const key = c.group || '特色频道';
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(c);
+      }
+      for (const [name, items] of groups) {
+        wrap.appendChild(el('div', { class: 'channel-group-title' }, [
+          el('h3', {}, name),
+          el('span', { class: 'hint' }, `${items.length} 个频道`),
         ]));
-      });
-      wrap.appendChild(grid);
+        const grid = el('div', { class: 'channel-grid' });
+        items.forEach((c) => grid.appendChild(channelCardEl(c, false)));
+        wrap.appendChild(grid);
+      }
     }).catch((e) => {
       clear(wrap);
       wrap.appendChild(banner('warn', `频道加载失败：${e.message}`));
@@ -1117,6 +1139,88 @@
     return el('label', { class: 'auth-field' }, [el('span', {}, label), input]);
   }
 
+  // 狐狸聚合登录按钮组：登录弹窗走 /start，账号面板绑定走 /start?bind=1。
+  const FOXCCS_MARKS = {
+    qq: 'Q', wx: '微', sina: 'S', baidu: 'B', douyin: 'D', google: 'G',
+    microsoft: 'M', huawei: 'H', dingtalk: '钉', feishu: '飞', wework: 'W',
+    gitee: 'Ge', github: 'GH', alipay: 'A',
+  };
+  function foxccsButtons(bind) {
+    const row = el('div', { class: 'oauth-row foxccs-row' });
+    for (const item of oauthConfig.foxccsTypes) {
+      const href = `/api/auth/oauth/foxccs/start?type=${encodeURIComponent(item.type)}${bind ? '&bind=1' : ''}`;
+      row.appendChild(el('a', { class: 'oauth-btn', href }, [
+        el('span', { class: `oauth-mark foxccs ${item.type}` }, FOXCCS_MARKS[item.type] || item.label.slice(0, 1)), item.label,
+      ]));
+    }
+    return row;
+  }
+
+  // 账号面板里的「第三方账号绑定」区块：列出已绑定身份，可解绑；未绑定的渠道给出绑定入口。
+  function oauthBindingsBlock() {
+    const wrap = el('div', { class: 'acct-block' });
+    wrap.appendChild(el('h4', { class: 'acct-block-title' }, '第三方账号绑定'));
+    const list = el('div', { class: 'acct-bind-list' });
+    const err = el('p', { class: 'auth-error' });
+    const render = (bindings) => {
+      clear(list);
+      const bound = new Set(bindings.map((b) => b.provider));
+      for (const item of oauthConfig.foxccsTypes) {
+        const provider = `foxccs_${item.type}`;
+        const hit = bindings.find((b) => b.provider === provider);
+        const row = el('div', { class: 'acct-bind-row' }, [
+          el('span', { class: 'acct-bind-name' }, item.label),
+          hit
+            ? el('button', {
+              class: 'btn small ghost',
+              type: 'button',
+              onclick: async () => {
+                err.textContent = '';
+                try {
+                  await api('/api/auth/oauth/unbind', { method: 'POST', body: { provider, subject: hit.subject } });
+                  flash(`已解绑${item.label}`);
+                  openAccountModal();
+                } catch (error) { err.textContent = error.message; }
+              },
+            }, '解绑')
+            : el('a', {
+              class: 'btn small ghost',
+              href: `/api/auth/oauth/foxccs/start?type=${encodeURIComponent(item.type)}&bind=1`,
+            }, '绑定'),
+        ]);
+        list.appendChild(row);
+      }
+      for (const item of bindings) {
+        if (item.provider === 'google' || item.provider === 'github') {
+          list.appendChild(el('div', { class: 'acct-bind-row' }, [
+            el('span', { class: 'acct-bind-name' }, item.provider === 'google' ? 'Google' : 'GitHub'),
+            el('button', {
+              class: 'btn small ghost',
+              type: 'button',
+              onclick: async () => {
+                err.textContent = '';
+                try {
+                  await api('/api/auth/oauth/unbind', { method: 'POST', body: { provider: item.provider, subject: item.subject } });
+                  flash('已解绑');
+                  openAccountModal();
+                } catch (error) { err.textContent = error.message; }
+              },
+            }, '解绑'),
+          ]));
+        }
+      }
+      if (!list.childNodes.length) list.appendChild(el('p', { class: 'acct-empty-desc' }, '暂无可绑定的登录方式'));
+    };
+    wrap.appendChild(list);
+    wrap.appendChild(el('p', { class: 'auth-hint' }, '绑定后可用该第三方账号直接登录本站；解绑不影响账号本身。'));
+    wrap.appendChild(err);
+    fetch('/api/auth/oauth/bindings', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => render((data && data.bindings) || []))
+      .catch(() => render([]));
+    return wrap;
+  }
+
   function openAuthModal(mode = 'login', notice = '') {
     modal.classList.remove('hidden');
     let tab = mode === 'register' ? 'register' : 'login';
@@ -1160,8 +1264,7 @@
       }
       const submit = el('button', { class: 'btn auth-submit', type: 'submit' }, tab === 'login' ? '登录' : '注册并发送验证');
       children.push(submit, err);
-      const aggTypes = Array.isArray(oauthConfig.aggTypes) ? oauthConfig.aggTypes : [];
-      if (oauthConfig.google || oauthConfig.github || (oauthConfig.agg && aggTypes.length)) {
+      if (oauthConfig.google || oauthConfig.github || oauthConfig.foxccs) {
         children.push(el('div', { class: 'auth-divider' }, '或使用第三方账号'));
         const row = el('div', { class: 'oauth-row' });
         if (oauthConfig.google) {
@@ -1174,15 +1277,8 @@
             el('span', { class: 'oauth-mark github' }, 'GH'), 'GitHub',
           ]));
         }
-        if (oauthConfig.agg) {
-          for (const type of aggTypes) {
-            row.appendChild(el('a', { class: 'oauth-btn', href: `/api/auth/oauth/agg/start?type=${encodeURIComponent(type)}` }, [
-              el('span', { class: 'oauth-mark agg' }, AGG_MARKS[type] || type.slice(0, 2).toUpperCase()),
-              AGG_LABELS[type] || type,
-            ]));
-          }
-        }
         children.push(row);
+        if (oauthConfig.foxccs) children.push(foxccsButtons(false));
       }
       const form = el('form', { class: 'auth-form' }, children);
       form.addEventListener('submit', async (event) => {
@@ -1341,6 +1437,8 @@ function accountCenterCards() {
         el('h4', { class: 'acct-block-title' }, '我的授权码'),
         accountCenterCards(),
       ]),
+      // 第三方账号绑定：绑定后可一键登录
+      oauthBindingsBlock(),
       // 续期
       el('div', { class: 'acct-block' }, [
         el('h4', { class: 'acct-block-title' }, '输入授权码续期'),
@@ -2904,13 +3002,16 @@ function accountCenterCards() {
     const oauthOk = bootParams.get('oauth');
     const oauthError = bootParams.get('oauth_error');
     if (oauthOk || oauthError) {
-      if (oauthOk) {
+      if (oauthOk === 'bound') {
+        flash('第三方账号绑定成功');
+        if (auth) openAccountModal();
+      } else if (oauthOk) {
         await refreshAuth();
         updateAuthButton();
         flash('已通过第三方账号登录');
       } else {
         flash(OAUTH_ERRORS[oauthError] || OAUTH_ERRORS.failed, 'warn');
-        openAuthModal('login');
+        if (oauthError !== 'not_bound' && oauthError !== 'login_required') openAuthModal('login');
       }
       const clean = new URL(location.href);
       clean.searchParams.delete('oauth');
