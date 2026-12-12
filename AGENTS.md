@@ -190,6 +190,13 @@
 - `npm run db:restore`：默认取 `db-backups/` 下字典序最大快照，按主键 upsert 恢复；也可 `--key=...` 指定
 - 备份/恢复均已实测：上传 → `listFiles` → `readFile` 读回解析 → 恢复到平台 PG 全部通过
 
+### 主站数据同步（`npm run db:sync-main`）
+- `tools/sync-from-main.mjs`：用后台管理员密码登录主站（默认 `https://quying.de5.net`），拉取 `settings` / `ads` / `accounts` / `cards` / `live/sources`，按主键 upsert 到平台 PG，并把整包快照上传到 `main-site-sync/<时间戳>.json`
+- 用法：`npm run db:sync-main -- --base=https://quying.de5.net --password=xxx`（`--no-backup` 跳过对象存储）
+- 边界：后台接口不返回 `password_hash`，账号只同步非密码字段——已存在账号保持平台侧原密码，新建账号密码为空需手动设；`pay_orders` / `account_tokens` 没有后台导出接口，只能用 CSV 快照导入
+- 主站启用了 Google / GitHub 一键登录（`/api/auth/oauth/providers` 两者均为 `true`），平台侧需补齐 4 个 OAuth secret 才能对齐
+- 片库缓存（`vods` / `queries`）不从主站搬，由平台侧定时采集逐步追平；直播快照同样由平台侧自行采集（结构含 `sourcesTag`，人工拼接会失效）
+
 ### 环境变量
 - `dyrs-vod-web/.env.example` 是全量清单（入库）；`.env.local` 是实际配置（gitignore，不入库）
 - `run.sh` 启动时自动加载 `$SCRIPT_DIR/.env.local` 或上一级 `.env.local`（已存在的环境变量优先，不被文件覆盖）；`dist/run.sh` 因此能读到项目根的 `.env.local`
