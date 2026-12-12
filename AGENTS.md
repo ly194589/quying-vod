@@ -163,7 +163,7 @@
 ### 数据库
 - 平台 PostgreSQL 由 `pg-store.mjs` 自动建表，共 15 张：accounts、account_tokens、account_oauth、card_keys、card_devices、admin_sessions、ads、settings、pay_orders、live_snapshots、live_custom_sources、manual_vods、vods、queries、health_check
 - 平台部署时自动注入 `PGDATABASE_URL` / `PGHOST` 等，`db-layer.mjs` 直接识别为 postgres，无需额外配置
-- 管理员后台密码与线上一致：`GSA3829YnfxEJ.w`（已验证 `settings.admin_password_hash` 可校验通过）
+- 管理员统一凭据：账号 `admin` / 密码 `GSA3829YnfxEJ.w`，两侧都已落库并校验通过——平台 PG 的 `settings.admin_password_hash`（后台登录）与 `accounts.admin.password_hash`（前台账号登录，permanent 不过期），本地 SQLite（预览）同样一致。线上 Neon 由用户侧维护
 - 数据同步：`npm run db:sync -- /tmp/neon-csv`（读 Neon 导出 CSV，按主键 upsert，幂等）。`accounts` 按 `username_key` 冲突处理，避免与平台已有 id 撞车；`card_devices` 主键是复合键 `(code, device_id)`
 - `vods` / `queries` 是缓存表，不导入（`vods` 只存下游采集结果）；由下面的采集工具主动灌入，不依赖 Web 请求触发
 
