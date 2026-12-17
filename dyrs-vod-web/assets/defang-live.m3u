@@ -1197,3 +1197,5 @@ http://live1.gatv.com.cn:85/live/GGPD_ggpdzm.m3u8
 http://183.11.239.36:808/hls/18/index.m3u8
 #EXTINF:-1 group-title="地方",通化新闻
 http://stream2.jlntv.cn/tonghua1/sd/live.m3u8
+#EXTINF:-1 group-title="地方",七龙珠
+https://live.ottiptv.cc/huya/11601966
