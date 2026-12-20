@@ -63,8 +63,8 @@
 
   // APK 上传后填入公网下载地址，对应卡片会自动开放下载。
   const APP_DOWNLOADS = {
-    android: '/downloads/quyingphone-1.17.31.apk',
-    tv: '/downloads/quyingtv-1.17.31.apk',
+    android: '/downloads/quyingphone-1.18.1.apk',
+    tv: '/downloads/quyingtv-1.18.1.apk',
   };
 
   // 可通过 ?view= 直达并在刷新后恢复的页面；搜索页是临时视图，不写入地址栏。
