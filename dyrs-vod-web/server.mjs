@@ -119,14 +119,14 @@ const PUBLIC_URL = (ENV.PUBLIC_URL || '').replace(/\/+$/, '');
 const APP_RELEASES = (() => {
   const fallback = {
     phone: {
-      versionCode: 11801, versionName: '1.18.1', file: 'quyingphone-1.18.1.apk',
-      size: 1921285, force: false,
-      notes: '· 新增 DLNA 投屏：点播/直播可一键投到电视大屏\n· 修复多集自动连播跳回第 1 集、弱网下搜索/切换分类空白\n· 清理缓存不再误删海报与播放缓存；返回键先回首页\n· 直播无声、线路失效自动修复换线',
+      versionCode: 11802, versionName: '1.18.2', file: 'quyingphone-1.18.2.apk',
+      size: 1921356, force: false,
+      notes: '· 新增 DLNA 投屏：点播/直播可一键投到电视大屏\n· 多集自动连播更稳；搜索/切换分类不再空白\n· 清理缓存不再误删海报与播放缓存；返回键先回首页\n· 直播无声、线路失效自动修复换线',
     },
     tv: {
-      versionCode: 11801, versionName: '1.18.1', file: 'quyingtv-1.18.1.apk',
-      size: 1933506, force: false,
-      notes: '· 新增 DLNA 投屏：点播/直播可一键投到电视大屏\n· 修复多集自动连播跳回第 1 集、弱网下切换分类空白\n· 清理缓存不再误删海报与播放缓存；遥控返回键先回直播首页\n· 直播无声、线路失效自动修复换线，新增加载横幅',
+      versionCode: 11802, versionName: '1.18.2', file: 'quyingtv-1.18.2.apk',
+      size: 1933567, force: false,
+      notes: '· 新增 DLNA 投屏：点播/直播可一键投到电视大屏\n· 多集自动连播更稳；弱网切换分类不再空白\n· 清理缓存不再误删海报与播放缓存；遥控返回键先回直播首页\n· 直播无声、线路失效自动修复换线，新增加载横幅',
     },
   };
   const raw = String(ENV.APP_RELEASES || '').trim();
