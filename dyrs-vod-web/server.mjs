@@ -4384,7 +4384,7 @@ async function handleRequest(req, res) {
       ok: true,
       ts: Date.now(),
       store: storeLabel,
-      storeError: storeInitError.slice(0, 160),
+      storeError: storeInitError.slice(0, 300),
       dbProbe: await (async () => {
         if (!STORES.catalogStore) return 'none';
         try {
@@ -5558,8 +5558,11 @@ export async function requestHandler(req, res) {
     try {
       const { initStores } = await import('./db-layer.mjs');
       stores = await initStores({ initialPassword: ENV.ADMIN_PASSWORD, moduleDir: __dirname, env: ENV });
+      if (stores) storeInitError = '';
     } catch (error) {
-      console.warn(`[quying] data store init attempt ${attempt + 1} failed: ${String((error && error.message) || error)}`);
+      // Workers 下的失败原因同样写进 storeInitError，/api/health 才能看到真实报错。
+      storeInitError = String((error && error.message) || error);
+      console.warn(`[quying] data store init attempt ${attempt + 1} failed: ${storeInitError}`);
     }
   }
   try {

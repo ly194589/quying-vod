@@ -452,34 +452,51 @@ export function createPostgresPool(env = process.env) {
 let workersSchemaReady = false;
 
 export async function createWorkersPostgresStores(env, { initialPassword } = {}) {
-  const connectionString = (env.HYPERDRIVE && env.HYPERDRIVE.connectionString) || connectionUrl(env);
-  if (!connectionString) throw new Error('Cloudflare 未配置 HYPERDRIVE 或 DATABASE_URL');
-  // Hyperdrive / Neon 都要求 TLS；Hyperdrive 使用 Cloudflare 自签证书，关闭链校验。
-  const ssl = /sslmode=disable|sslmode=no-verify/i.test(connectionString) ? false : { rejectUnauthorized: false };
-  const client = new pg.Client({ connectionString, ssl });
-  await client.connect();
-  const pool = {
-    query: (sql, params) => client.query(sql, params),
-    // PgCatalogStore 的事务方法会 pool.connect()，这里复用同一条连接。
-    connect: async () => ({
-      query: (sql, params) => client.query(sql, params),
-      release: () => {},
-    }),
-    end: async () => { try { await client.end(); } catch {} },
-  };
-  try {
-    const catalogStore = new PgCatalogStore(pool);
-    const adminStore = new PgAdminStore(pool, { initialPassword });
-    if (!workersSchemaReady) {
-      await catalogStore.initSchema();
-      await adminStore.init();
-      workersSchemaReady = true;
+  // 候选连接串：Hyperdrive 绑定优先；若它连不上（绑定被删/配置变更/节点故障），
+  // 自动退回环境变量里的直连串（如 wrangler secret DATABASE_URL 指向的 Neon）。
+  const candidates = [];
+  const hd = env.HYPERDRIVE && env.HYPERDRIVE.connectionString;
+  if (hd) candidates.push({ source: 'hyperdrive', connectionString: hd });
+  const direct = connectionUrl(env);
+  if (direct && direct !== hd) candidates.push({ source: 'env', connectionString: direct });
+  if (!candidates.length) throw new Error('Cloudflare 未配置 HYPERDRIVE 或 DATABASE_URL');
+
+  const failures = [];
+  for (const { source, connectionString } of candidates) {
+    // Hyperdrive / Neon 都要求 TLS；Hyperdrive 使用 Cloudflare 自签证书，关闭链校验。
+    const ssl = /sslmode=disable|sslmode=no-verify/i.test(connectionString) ? false : { rejectUnauthorized: false };
+    const client = new pg.Client({ connectionString, ssl });
+    try {
+      await client.connect();
+    } catch (error) {
+      failures.push(`${source}: ${String((error && error.message) || error)}`);
+      try { await client.end(); } catch {}
+      continue;
     }
-    return { catalogStore, adminStore, backend: 'postgres', close: async () => { await pool.end(); } };
-  } catch (error) {
-    await pool.end();
-    throw error;
+    const pool = {
+      query: (sql, params) => client.query(sql, params),
+      // PgCatalogStore 的事务方法会 pool.connect()，这里复用同一条连接。
+      connect: async () => ({
+        query: (sql, params) => client.query(sql, params),
+        release: () => {},
+      }),
+      end: async () => { try { await client.end(); } catch {} },
+    };
+    try {
+      const catalogStore = new PgCatalogStore(pool);
+      const adminStore = new PgAdminStore(pool, { initialPassword });
+      if (!workersSchemaReady) {
+        await catalogStore.initSchema();
+        await adminStore.init();
+        workersSchemaReady = true;
+      }
+      return { catalogStore, adminStore, backend: 'postgres', source, close: async () => { await pool.end(); } };
+    } catch (error) {
+      failures.push(`${source}: ${String((error && error.message) || error)}`);
+      await pool.end();
+    }
   }
+  throw new Error(`数据库连接失败（${failures.join('；')}）`);
 }
 
 // ---------------- Catalog ----------------
