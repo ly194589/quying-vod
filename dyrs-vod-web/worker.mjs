@@ -227,7 +227,7 @@ export default {
   },
 
   // Cloudflare Cron 分发：
-  //   */10 * * * * → 推进一轮目录采集
+  //   */10 * * * * → 推进一轮目录采集 + D1/PostgreSQL 双库对账
   //   0 * * * *    → 预热直播快照（独立 cron，避免依赖分钟数判断）
   async scheduled(event, env, ctx) {
     const cron = String(event.cron || '');
@@ -244,6 +244,19 @@ export default {
         }
       })());
       return;
+    }
+    // 双库对账：D1 → PostgreSQL 全量补齐；若备库带 pg_dirty 标记（D1 曾故障回退）则反向回灌 D1。
+    // 只在同时绑定 D1 与 PostgreSQL 时执行；Neon 暂停期间失败只记录日志，不影响线上请求。
+    if (env.DB && (env.HYPERDRIVE || env.DATABASE_URL || env.POSTGRES_URL || env.POSTGRES_URL_NON_POOLING)) {
+      ctx.waitUntil((async () => {
+        try {
+          const { runDualSync } = await import('./dual-store.mjs');
+          const summary = await runDualSync(env, { initialPassword: env.ADMIN_PASSWORD });
+          console.log(`[cron] db sync ${summary.direction} changed=${summary.changed} (${summary.ms}ms)`);
+        } catch (error) {
+          console.warn('[cron] db sync skipped:', (error && error.message) || error);
+        }
+      })());
     }
     const token = String(env.COLLECT_TOKEN || '').trim();
     ctx.waitUntil((async () => {

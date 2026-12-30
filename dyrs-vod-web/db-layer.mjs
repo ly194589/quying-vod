@@ -77,9 +77,21 @@ export async function initStores({ initialPassword, moduleDir, env = process.env
   }
 
   if (workers) {
-    // Cloudflare D1 优先（免费、免绑卡）：配置了 DB 绑定时走 D1 异步实现，
-    // 否则回退旧的 Hyperdrive/PostgreSQL 路径。
+    // Cloudflare D1 优先（免费、免绑卡）：配置了 DB 绑定时走 D1 异步实现；
+    // 同时配置了 PostgreSQL（Hyperdrive/DATABASE_URL）时走双库高可用层：
+    // D1 主库 + PostgreSQL 备库，写操作镜像同步、D1 故障自动切换、cron 定时对账。
     if (env && env.DB && typeof env.DB.prepare === 'function') {
+      const pgConfigured = Boolean(
+        (env.HYPERDRIVE && env.HYPERDRIVE.connectionString)
+        || env.DATABASE_URL
+        || env.POSTGRES_URL
+        || env.POSTGRES_URL_NON_POOLING
+        || (env.PGHOST && env.PGUSER),
+      );
+      if (pgConfigured) {
+        const { createDualStores } = await import('./dual-store.mjs');
+        return createDualStores(env, { initialPassword });
+      }
       const { createD1Stores } = await import('./d1-store.mjs');
       return createD1Stores(env, { initialPassword });
     }

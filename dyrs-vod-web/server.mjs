@@ -4385,6 +4385,10 @@ async function handleRequest(req, res) {
       ts: Date.now(),
       store: storeLabel,
       backend: isWorkers ? (scoped?.backend || '') : storeBackend,
+      mirror: (() => {
+        if (!isWorkers || !scoped || typeof scoped.syncStatus !== 'function') return undefined;
+        try { return scoped.syncStatus(); } catch { return undefined; }
+      })(),
       storeError: storeInitError.slice(0, 300),
       dbProbe: await (async () => {
         if (!STORES.catalogStore) return 'none';
@@ -5568,7 +5572,7 @@ export async function requestHandler(req, res) {
   }
   try {
     return await requestStores.run(
-      { catalogStore: stores?.catalogStore || null, adminStore: stores?.adminStore || null, backend: stores?.backend || '' },
+      { catalogStore: stores?.catalogStore || null, adminStore: stores?.adminStore || null, backend: stores?.backend || '', syncStatus: typeof stores?.syncStatus === 'function' ? stores.syncStatus : null },
       () => handleRequest(req, res),
     );
   } finally {
