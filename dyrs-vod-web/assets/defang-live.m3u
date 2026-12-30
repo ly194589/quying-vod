@@ -1201,3 +1201,5 @@ http://stream2.jlntv.cn/tonghua1/sd/live.m3u8
 https://live.ottiptv.cc/huya/11601966
 #EXTINF:-1 group-title="地方",亳州农村
 http://zbbf2.ahbztv.com/live/418.m3u8?zanhd
+#EXTINF:-1 group-title="地方",苏州4K
+https://live-auth.51kandianshi.com/szgd/csztv1.m3u8
