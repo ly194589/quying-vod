@@ -14,7 +14,8 @@ jobs:
           COLLECT_TOKEN: ${{ secrets.COLLECT_TOKEN }}
           SITE_URL: ${{ secrets.SITE_URL }}
         run: |
-          BASE="${SITE_URL:-https://quying-vod.vercel.app}"
+          # 固定指向线上正式域名（原 Vercel 部署已下线，兜底的 SITE_URL secret 缺失时会直接失败）
+          BASE="https://quying.de5.net"
           if [ -z "$COLLECT_TOKEN" ]; then
             echo "COLLECT_TOKEN 未配置，跳过"
             exit 0
