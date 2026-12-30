@@ -77,6 +77,12 @@ export async function initStores({ initialPassword, moduleDir, env = process.env
   }
 
   if (workers) {
+    // Cloudflare D1 优先（免费、免绑卡）：配置了 DB 绑定时走 D1 异步实现，
+    // 否则回退旧的 Hyperdrive/PostgreSQL 路径。
+    if (env && env.DB && typeof env.DB.prepare === 'function') {
+      const { createD1Stores } = await import('./d1-store.mjs');
+      return createD1Stores(env, { initialPassword });
+    }
     return createWorkersPostgresStores(env, { initialPassword });
   }
 

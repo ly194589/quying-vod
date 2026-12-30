@@ -4384,6 +4384,7 @@ async function handleRequest(req, res) {
       ok: true,
       ts: Date.now(),
       store: storeLabel,
+      backend: isWorkers ? (scoped?.backend || '') : storeBackend,
       storeError: storeInitError.slice(0, 300),
       dbProbe: await (async () => {
         if (!STORES.catalogStore) return 'none';
@@ -5567,7 +5568,7 @@ export async function requestHandler(req, res) {
   }
   try {
     return await requestStores.run(
-      { catalogStore: stores?.catalogStore || null, adminStore: stores?.adminStore || null },
+      { catalogStore: stores?.catalogStore || null, adminStore: stores?.adminStore || null, backend: stores?.backend || '' },
       () => handleRequest(req, res),
     );
   } finally {
