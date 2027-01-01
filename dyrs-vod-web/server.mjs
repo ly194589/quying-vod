@@ -2707,6 +2707,7 @@ async function enforceAuth(req, res, p, url) {
     return false;
   }
   const token = extractAuthToken(req, url);
+  let sessionAccount = null;
   try {
     if (token) {
       const account = await STORES.adminStore.accountFromToken(token);
@@ -2715,6 +2716,7 @@ async function enforceAuth(req, res, p, url) {
         req.authToken = token;
         return true;
       }
+      sessionAccount = await STORES.adminStore.sessionAccountFromToken(token);
     }
     if (LEGACY_CARD_AUTH) {
       const code = extractLegacyCard(req, url);
@@ -2737,8 +2739,10 @@ async function enforceAuth(req, res, p, url) {
   }
   sendJson(res, 401, {
     ok: false,
-    error: token ? '账号已过期或已停用，请重新登录或使用激活码续期' : '需要登录：请先注册或登录账号',
-    code: token ? 'not_authorized' : 'login_required',
+    error: sessionAccount
+      ? '账号未激活或已过期，请先在个人中心填写激活码'
+      : token ? '账号已过期或已停用，请重新登录或使用激活码续期' : '需要登录：请先注册或登录账号',
+    code: sessionAccount ? 'not_activated' : token ? 'not_authorized' : 'login_required',
     status: 401,
   });
   return false;
@@ -3251,7 +3255,7 @@ async function handleAccountAuth(req, res, p, url) {
   // 已绑定的第三方身份列表（仅本人可见）。
   if (p === '/api/auth/oauth/bindings' && method === 'GET') {
     const token = extractAuthToken(req, url);
-    const account = token ? await STORES.adminStore.accountFromToken(token) : null;
+    const account = token ? await STORES.adminStore.sessionAccountFromToken(token) : null;
     if (!account) { sendJson(res, 401, { ok: false, error: '未登录' }); return true; }
     const bindings = await STORES.adminStore.listOAuthBindings(account.id);
     sendJson(res, 200, { ok: true, bindings });
@@ -3260,7 +3264,7 @@ async function handleAccountAuth(req, res, p, url) {
   // 解绑：只能删掉属于当前账号的绑定记录。
   if (p === '/api/auth/oauth/unbind' && method === 'POST') {
     const token = extractAuthToken(req, url);
-    const account = token ? await STORES.adminStore.accountFromToken(token) : null;
+    const account = token ? await STORES.adminStore.sessionAccountFromToken(token) : null;
     if (!account) { sendJson(res, 401, { ok: false, error: '未登录' }); return true; }
     const body = (await readJsonBody(req)) || {};
     try {
@@ -3296,7 +3300,7 @@ async function handleAccountAuth(req, res, p, url) {
   try {
     if (p === '/api/auth/me' && method === 'GET') {
       const token = extractAuthToken(req, url);
-      const account = token ? await STORES.adminStore.accountFromToken(token) : null;
+      const account = token ? await STORES.adminStore.sessionAccountFromToken(token) : null;
       if (!account) {
         // 三态：没带 token 或 token 已失效 → 未登录；token 仍在但账号被停用/到期 → 未授权
         const known = token ? await STORES.adminStore.tokenStatus(token) : 'none';
@@ -3316,7 +3320,7 @@ async function handleAccountAuth(req, res, p, url) {
     const authCardMatch = p.match(/^\/api\/auth\/cards\/(\d+)$/);
     if (authCardMatch && method === 'PATCH') {
       const token = extractAuthToken(req, url);
-      const account = token ? await STORES.adminStore.accountFromToken(token) : null;
+      const account = token ? await STORES.adminStore.sessionAccountFromToken(token) : null;
       if (!account) { sendJson(res, 401, { ok: false, error: '未登录' }); return true; }
       const body = (await readJsonBody(req)) || {};
       try {
@@ -3536,7 +3540,7 @@ async function handleAccountAuth(req, res, p, url) {
     }
     if (p === '/api/auth/renew' && method === 'POST') {
       const token = extractAuthToken(req, url);
-      const account = token ? await STORES.adminStore.accountFromToken(token) : null;
+      const account = token ? await STORES.adminStore.sessionAccountFromToken(token) : null;
       if (!account) { sendJson(res, 401, { ok: false, error: '请先登录账号' }); return true; }
       const body = (await readJsonBody(req)) || {};
       const updated = await STORES.adminStore.renewAccount(account.id, body.code);
@@ -4569,7 +4573,7 @@ async function handleRequest(req, res) {
       grant_types_supported: ['password'],
       response_types_supported: ['token'],
       token_endpoint_auth_methods_supported: ['none'],
-      // auth.md 的 agent 注册入口：本站为邀请制，激活码由管理员发放后按 /auth.md 的步骤注册。
+      // auth.md 的 agent 注册入口：注册无需激活码，登录后在个人中心填写管理员发放的激活码。
       agent_auth: {
         skill: `${base}/auth.md`,
         register_uri: `${base}/api/auth/register`,
@@ -4617,15 +4621,15 @@ async function handleRequest(req, res) {
 
 ## 注册方式
 
-本站为邀请制：注册需要一个由站点管理员发放的激活码，不接受匿名或自助注册。
+本站注册无需激活码：注册并验证邮箱后即可登录，但需在个人中心填写管理员发放的激活码后才能访问受保护接口。
 
-1. 获取激活码：联系站点管理员。
-2. 注册账号：\`POST /api/auth/register\`
+1. 注册账号：\`POST /api/auth/register\`
    \`\`\`json
-   {"username":"agent-01","password":"********","email":"agent@example.com","code":"XXXX-XXXX-XXXX-XXXX"}
+   {"username":"agent-01","password":"********","email":"agent@example.com"}
    \`\`\`
-3. 验证邮箱：邮件会收到 6 位验证码，调用 \`POST /api/auth/verify-email\` 提交 \`{"email":"agent@example.com","code":"123456"}\`，或直接访问邮件中的验证链接。
-4. 获取令牌：\`POST /api/auth/token\`，\`Content-Type: application/x-www-form-urlencoded\`，请求体 \`grant_type=password&username=agent-01&password=********\`，响应中的 \`access_token\` 即 Bearer token。
+2. 验证邮箱：邮件会收到 6 位验证码，调用 \`POST /api/auth/verify-email\` 提交 \`{"email":"agent@example.com","code":"123456"}\`，或直接访问邮件中的验证链接。
+3. 获取令牌：\`POST /api/auth/token\`，\`Content-Type: application/x-www-form-urlencoded\`，请求体 \`grant_type=password&username=agent-01&password=********\`，响应中的 \`access_token\` 即 Bearer token。
+4. 激活账号：登录后调用 \`POST /api/auth/renew\`（携带 Bearer token，请求体 \`{"code":"XXXX-XXXX-XXXX-XXXX"}\`）；激活码由站点管理员发放。未激活账号只能访问账号中心的个人信息与激活接口。
 5. 调用接口：请求头 \`Authorization: Bearer <access_token>\`，也支持 \`?token=\` 与 \`X-Auth-Token\`。
 
 ## 发现文档

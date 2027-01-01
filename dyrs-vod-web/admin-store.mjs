@@ -110,6 +110,7 @@ function accountView(row) {
     email: row.email || '',
     emailVerified: Number(row.email_verified) === 1,
     pending: row.status === 'pending',
+    activated: accountUsable(row),
   };
 }
 
@@ -653,7 +654,8 @@ export class AdminStore {
   }
 
   // ---- 账号 ----
-  // 注册：校验用户名、邮箱与激活码，事务内建号并核销卡密；需要邮箱验证时先置为 pending。
+  // 注册：校验用户名与邮箱，事务内建号；激活码可选（不填则先建未激活账号，登录后在个人中心填写激活码）。
+  // 注册时若携带激活码，仍在事务内核销；需要邮箱验证时账号先置为 pending，验证后即可登录个人中心。
   registerAccount({ username, password, code, email, requireEmail = false, verifyTtlMs = 30 * 60000, ua, ip } = {}) {
     const name = str(username, 64);
     assertCredentials(name, password);
@@ -667,7 +669,8 @@ export class AdminStore {
       const exists = this.db.prepare('SELECT status FROM accounts WHERE email_key = ?').get(emailValue);
       if (exists) throw new Error(exists.status === 'pending' ? '该邮箱已注册，请查收验证邮件或重新发送' : '该邮箱已被使用');
     }
-    const card = this._cardForActivation(code);
+    const keyCode = str(code, 64).toUpperCase();
+    const card = keyCode ? this._cardForActivation(keyCode) : null;
     const nowMs = now();
     const secrets = requireEmail ? verificationSecrets() : null;
     const status = requireEmail ? 'pending' : 'active';
@@ -686,13 +689,15 @@ export class AdminStore {
       if (secrets) {
         this.db.prepare('UPDATE accounts SET email_code=? WHERE id=?').run(codeHash(accountId, secrets.code), accountId);
       }
-      const consumed = this.db.prepare(`UPDATE card_keys SET status='used', used_at=?, account_id=?
-        WHERE code=? AND (status='unused' OR (status='used' AND account_id IS NULL))`)
-        .run(nowMs, accountId, card.code);
-      if (!consumed.changes) throw new Error('激活码已被使用');
-      const term = cardTerm(card.days, nowMs);
-      this.db.prepare('UPDATE accounts SET permanent=?, expires_at=? WHERE id=?')
-        .run(term.permanent, term.expiresAt, accountId);
+      if (card) {
+        const consumed = this.db.prepare(`UPDATE card_keys SET status='used', used_at=?, account_id=?
+          WHERE code=? AND (status='unused' OR (status='used' AND account_id IS NULL))`)
+          .run(nowMs, accountId, card.code);
+        if (!consumed.changes) throw new Error('激活码已被使用');
+        const term = cardTerm(card.days, nowMs);
+        this.db.prepare('UPDATE accounts SET permanent=?, expires_at=? WHERE id=?')
+          .run(term.permanent, term.expiresAt, accountId);
+      }
     });
     try {
       tx();
@@ -721,7 +726,7 @@ export class AdminStore {
       error.email = row.email || '';
       throw error;
     }
-    if (!accountUsable(row)) throw new Error('账号未激活或已过期，请使用激活码续期');
+    // 未激活或已过期也允许登录：登录后仅能进入个人中心填写激活码，片库等授权接口仍由 accountFromToken 拦截。
     this.db.prepare('UPDATE accounts SET last_login_at=? WHERE id=?').run(now(), row.id);
     return { account: this.getAccount(row.id), token: this._issueToken(row.id, { ua, ip }) };
   }
@@ -1050,6 +1055,14 @@ export class AdminStore {
     const row = this.db.prepare(`SELECT a.* FROM account_tokens t JOIN accounts a ON a.id = t.account_id
       WHERE t.token = ? AND t.expires_at > ?`).get(tokenHash(token), now());
     return accountUsable(row) ? accountView(row) : null;
+  }
+
+  // 个人中心会话：只要求 token 有效且账号为 active，未激活/已过期账号也可读取自身信息与填写激活码。
+  sessionAccountFromToken(token) {
+    if (!token) return null;
+    const row = this.db.prepare(`SELECT a.* FROM account_tokens t JOIN accounts a ON a.id = t.account_id
+      WHERE t.token = ? AND t.expires_at > ?`).get(tokenHash(token), now());
+    return row && row.status === 'active' ? accountView(row) : null;
   }
 
   // token 是否仍然存在（有效期内）：用于区分「未登录」与「账号未授权」。

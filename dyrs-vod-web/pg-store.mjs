@@ -159,6 +159,7 @@ function accountView(row) {
     email: row.email || '',
     emailVerified: Number(row.email_verified) === 1,
     pending: row.status === 'pending',
+    activated: accountUsable(row),
   };
 }
 
@@ -1107,7 +1108,6 @@ export class PgAdminStore {
     const emailValue = normalizeEmail(email);
     if (requireEmail) assertEmail(emailValue);
     const keyCode = str(code, 64).toUpperCase();
-    if (!keyCode) throw new Error('请输入激活码');
     const exists = await this._q('SELECT 1 AS x FROM accounts WHERE username_key = $1', [key]);
     if (exists[0]) throw new Error('用户名已存在');
     if (requireEmail) {
@@ -1124,11 +1124,14 @@ export class PgAdminStore {
     let accountId = 0;
     try {
       await client.query('BEGIN');
-      const cards = await client.query('SELECT * FROM card_keys WHERE code = $1 FOR UPDATE', [keyCode]);
-      const card = cards.rows[0];
-      if (!card) throw new Error('激活码不存在');
-      if (card.status === 'disabled') throw new Error('激活码已停用');
-      if (card.status === 'used' && card.account_id != null) throw new Error('激活码已被使用');
+      let card = null;
+      if (keyCode) {
+        const cards = await client.query('SELECT * FROM card_keys WHERE code = $1 FOR UPDATE', [keyCode]);
+        card = cards.rows[0];
+        if (!card) throw new Error('激活码不存在');
+        if (card.status === 'disabled') throw new Error('激活码已停用');
+        if (card.status === 'used' && card.account_id != null) throw new Error('激活码已被使用');
+      }
       const inserted = await client.query(
         `INSERT INTO accounts (username, username_key, password_hash, status, permanent, expires_at, note, created_at,
            email, email_key, email_verified, email_token, email_code, email_expires, email_attempts, email_sent_at)
@@ -1141,14 +1144,16 @@ export class PgAdminStore {
       if (secrets) {
         await client.query('UPDATE accounts SET email_code=$1 WHERE id=$2', [codeHash(accountId, secrets.code), accountId]);
       }
-      const consumed = await client.query(
-        `UPDATE card_keys SET status='used', used_at=$1, account_id=$2
-         WHERE code=$3 AND (status='unused' OR (status='used' AND account_id IS NULL))`,
-        [nowMs, accountId, keyCode],
-      );
-      if (!consumed.rowCount) throw new Error('激活码已被使用');
-      const term = cardTerm(card.days, nowMs);
-      await client.query('UPDATE accounts SET permanent=$1, expires_at=$2 WHERE id=$3', [term.permanent, term.expiresAt, accountId]);
+      if (card) {
+        const consumed = await client.query(
+          `UPDATE card_keys SET status='used', used_at=$1, account_id=$2
+           WHERE code=$3 AND (status='unused' OR (status='used' AND account_id IS NULL))`,
+          [nowMs, accountId, keyCode],
+        );
+        if (!consumed.rowCount) throw new Error('激活码已被使用');
+        const term = cardTerm(card.days, nowMs);
+        await client.query('UPDATE accounts SET permanent=$1, expires_at=$2 WHERE id=$3', [term.permanent, term.expiresAt, accountId]);
+      }
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -1179,7 +1184,7 @@ export class PgAdminStore {
       error.email = row.email || '';
       throw error;
     }
-    if (!accountUsable(row)) throw new Error('账号未激活或已过期，请使用激活码续期');
+    // 未激活或已过期也允许登录：登录后仅能进入个人中心填写激活码，片库等授权接口仍由 accountFromToken 拦截。
     await this.pool.query('UPDATE accounts SET last_login_at=$1 WHERE id=$2', [now(), row.id]);
     const token = await this._issueToken(row.id, { ua, ip });
     return { account: await this.getAccount(row.id), token };
@@ -1457,6 +1462,17 @@ export class PgAdminStore {
       [tokenHash(token), now()],
     );
     return accountUsable(rows[0]) ? accountView(rows[0]) : null;
+  }
+
+  // 个人中心会话：只要求 token 有效且账号为 active，未激活/已过期账号也可读取自身信息与填写激活码。
+  async sessionAccountFromToken(token) {
+    if (!token) return null;
+    const rows = await this._q(
+      `SELECT a.* FROM account_tokens t JOIN accounts a ON a.id = t.account_id
+       WHERE t.token = $1 AND t.expires_at > $2`,
+      [tokenHash(token), now()],
+    );
+    return rows[0] && rows[0].status === 'active' ? accountView(rows[0]) : null;
   }
 
   // token 是否仍然存在（有效期内）：用于区分「未登录」与「账号未授权」。

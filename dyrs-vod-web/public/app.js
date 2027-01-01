@@ -111,6 +111,12 @@
 
   // ---- 账号：HttpOnly Cookie 会话 + 登录/注册弹窗 ----
   let auth = null;
+  // 账号是否已激活且未过期：未激活/已过期账号可登录进入个人中心填写激活码，但不能访问片库与播放。
+  function isActivated(account = auth) {
+    if (!account) return false;
+    if (typeof account.activated === 'boolean') return account.activated;
+    return Boolean(account.permanent || (account.expiresAt && Number(account.expiresAt) > Date.now()));
+  }
   // 第三方登录入口开关：由服务端 /api/auth/oauth/providers 决定，未配置时隐藏按钮。
   let oauthConfig = { google: false, github: false };
 
@@ -208,6 +214,12 @@
         let data = null;
         try { data = JSON.parse(text); } catch { /* non-json */ }
         if (res.status === 401) {
+          // 已登录但账号未激活/已过期：保留会话，提示去个人中心填写激活码，不要清掉登录态。
+          if (data && data.code === 'not_activated' && auth) {
+            const error = new Error(data.error || '账号未激活或已过期，请先在个人中心填写激活码');
+            error.code = 'not_activated';
+            throw error;
+          }
           // 授权三态：未登录=暂未登陆账号；已登录但 token 失效/账号到期停用=账号未授权；
           // 授权有效的账号不会走到这里。wasAuthed 必须在清 auth 之前取。
           const wasAuthed = Boolean(auth);
@@ -735,7 +747,8 @@
       authBootPrompted = true;
       refreshAuth().then((account) => {
         updateAuthButton();
-        openAuthModal('login', account ? '账号未授权' : '暂未登陆账号');
+        if (account && !isActivated(account)) openAccountModal();
+        else openAuthModal('login', account ? '账号未授权' : '暂未登陆账号');
       });
     }
     if (site.notice) app.appendChild(banner('warn', site.notice));
@@ -1400,7 +1413,7 @@
       clear(modalCard);
       const tabs = el('div', { class: 'auth-tabs' }, [
         el('button', { type: 'button', class: `auth-tab${tab === 'login' ? ' active' : ''}`, onclick: () => { tab = 'login'; build(); } }, '登录'),
-        el('button', { type: 'button', class: `auth-tab${tab === 'register' ? ' active' : ''}`, onclick: () => { tab = 'register'; build(); } }, '注册 / 激活'),
+        el('button', { type: 'button', class: `auth-tab${tab === 'register' ? ' active' : ''}`, onclick: () => { tab = 'register'; build(); } }, '注册'),
       ]);
       const username = el('input', { autocomplete: 'username', placeholder: '3-20 位字母、数字或下划线', maxlength: '20' });
       const password = el('input', {
@@ -1414,7 +1427,7 @@
           el('span', { class: 'auth-logo' }, [el('img', { src: '/logo.png', alt: '' })]),
           el('div', { class: 'auth-brand-text' }, [
             el('h3', { class: 'auth-title' }, '需要授权，未授权不可用'),
-            el('p', { class: 'auth-sub' }, tab === 'login' ? '请登录授权账号，解锁完整片库与直播' : '用激活码注册授权账号，验证邮箱后即可登录'),
+            el('p', { class: 'auth-sub' }, tab === 'login' ? '请登录授权账号，解锁完整片库与直播' : '注册账号并验证邮箱，激活码登录后在个人中心填写'),
           ]),
         ]),
         tabs,
@@ -1423,15 +1436,43 @@
       ];
       let confirm = null;
       let email = null;
-      let code = null;
+      let emailCode = null;
+      let sendBtn = null;
+      let codeHint = null;
+      let cooldownTimer = null;
+      let pendingEmail = '';
+      const startCooldown = (seconds = 60) => {
+        if (!sendBtn) return;
+        clearInterval(cooldownTimer);
+        let left = seconds;
+        sendBtn.disabled = true;
+        sendBtn.textContent = `${left}s`;
+        cooldownTimer = setInterval(() => {
+          left -= 1;
+          if (left <= 0) {
+            clearInterval(cooldownTimer);
+            cooldownTimer = null;
+            sendBtn.disabled = false;
+            sendBtn.textContent = '重新发送';
+          } else {
+            sendBtn.textContent = `${left}s`;
+          }
+        }, 1000);
+      };
       if (tab === 'register') {
         confirm = el('input', { type: 'password', autocomplete: 'new-password', placeholder: '再次输入密码', maxlength: '72' });
         email = el('input', { type: 'email', autocomplete: 'email', placeholder: '用于接收验证邮件', maxlength: '120' });
-        code = el('input', { placeholder: 'QY-XXXX-XXXX-XXXX（激活码）', maxlength: '64' });
-        children.push(authField('确认密码', confirm), authField('邮箱', email), authField('激活码', code));
-        children.push(el('p', { class: 'auth-hint' }, '注册后需完成邮箱验证才能登录；激活码由站长提供，0 天为永久。'));
+        emailCode = el('input', { placeholder: '6 位邮箱验证码', maxlength: '6', inputmode: 'numeric', autocomplete: 'one-time-code' });
+        sendBtn = el('button', { class: 'btn small ghost', type: 'button' }, '获取验证码');
+        codeHint = el('p', { class: 'auth-hint' }, '请先填写邮箱并获取 6 位验证码，验证完成后即可登录；激活码在登录后的个人中心填写。');
+        children.push(
+          authField('确认密码', confirm),
+          authField('邮箱', email),
+          authField('邮箱验证码', el('div', { class: 'auth-code-row' }, [emailCode, sendBtn])),
+          codeHint,
+        );
       }
-      const submit = el('button', { class: 'btn auth-submit', type: 'submit' }, tab === 'login' ? '登录' : '注册并发送验证');
+      const submit = el('button', { class: 'btn auth-submit', type: 'submit' }, tab === 'login' ? '登录' : '注册并发送验证码');
       children.push(submit, err);
       if (oauthConfig.google || oauthConfig.github) {
         children.push(el('div', { class: 'auth-divider' }, '或使用第三方账号'));
@@ -1448,6 +1489,80 @@
         }
         children.push(row);
       }
+      const finishLogin = (data, successMessage = '') => {
+        auth = { ...data.account, cards: data.cards || [], token: data.token };
+        updateAuthButton();
+        if (!isActivated(auth)) {
+          flash(successMessage ? '邮箱验证成功，请在个人中心填写激活码激活账号' : '账号未激活或已过期，请在个人中心填写激活码');
+          openAccountModal();
+          return;
+        }
+        closeModal();
+        if (successMessage) flash(successMessage);
+        if (state.view === 'tvbox') renderTvbox();
+        else if (state.view === 'home') renderHome();
+      };
+      const sendCode = async () => {
+        err.textContent = '';
+        if (!pendingEmail) {
+          if (!username.value.trim()) throw new Error('请输入用户名');
+          if (!password.value) throw new Error('请输入密码');
+          if (password.value !== confirm.value) throw new Error('两次输入的密码不一致');
+          if (!email.value.trim()) throw new Error('请输入邮箱');
+          const data = await api('/api/auth/register', {
+            method: 'POST',
+            body: { username: username.value.trim(), password: password.value, email: email.value.trim() },
+          });
+          if (!data.needsVerification) {
+            clearInterval(cooldownTimer);
+            finishLogin(data);
+            return;
+          }
+          pendingEmail = data.email || email.value.trim();
+          [username, password, confirm, email].forEach((input) => { input.disabled = true; });
+          submit.textContent = '验证邮箱并完成注册';
+          codeHint.textContent = `验证码已发送至 ${pendingEmail}，30 分钟内有效；请输入 6 位验证码完成注册，也可直接点击邮件里的一键验证链接。`;
+          if (data.devCode) {
+            emailCode.value = data.devCode;
+            codeHint.textContent += `（开发模式验证码：${data.devCode}）`;
+          }
+          startCooldown(60);
+          emailCode.focus();
+          return;
+        }
+        const data = await api('/api/auth/resend-verification', { method: 'POST', body: { email: pendingEmail } });
+        if (data.devCode) {
+          emailCode.value = data.devCode;
+          codeHint.textContent = `验证邮件已重新发送（开发模式验证码：${data.devCode}）。`;
+        } else {
+          codeHint.textContent = `验证邮件已重新发送至 ${pendingEmail}，请查收（也请检查垃圾邮件箱）。`;
+        }
+        startCooldown(60);
+      };
+      if (tab === 'register') {
+        sendBtn.addEventListener('click', async () => {
+          if (sendBtn.disabled) return;
+          err.textContent = '';
+          const previous = sendBtn.textContent;
+          sendBtn.disabled = true;
+          try {
+            await sendCode();
+          } catch (error) {
+            err.textContent = error.message;
+            if (error.code === 'EMAIL_SEND_FAILED' && error.email && !pendingEmail) {
+              pendingEmail = error.email;
+              [username, password, confirm, email].forEach((input) => { input.disabled = true; });
+              submit.textContent = '验证邮箱并完成注册';
+              codeHint.textContent = `账号已创建，但验证邮件发送失败；请点击「获取验证码」重新发送至 ${pendingEmail}。`;
+              sendBtn.disabled = false;
+              sendBtn.textContent = '重新发送';
+            } else if (!cooldownTimer) {
+              sendBtn.disabled = false;
+              sendBtn.textContent = previous;
+            }
+          }
+        });
+      }
       const form = el('form', { class: 'auth-form' }, children);
       form.addEventListener('submit', async (event) => {
         event.preventDefault();
@@ -1456,33 +1571,23 @@
         try {
           let data;
           if (tab === 'register') {
-            if (!code.value.trim()) throw new Error('请输入激活码');
-            if (!email.value.trim()) throw new Error('请输入邮箱');
-            if (password.value !== confirm.value) throw new Error('两次输入的密码不一致');
-            data = await api('/api/auth/register', {
-              method: 'POST',
-              body: {
-                username: username.value.trim(),
-                password: password.value,
-                email: email.value.trim(),
-                code: code.value.trim(),
-              },
-            });
-            if (data.needsVerification) {
-              openVerifyModal(data.email || email.value.trim(), data.devCode || '');
+            if (!pendingEmail) {
+              await sendCode();
               return;
             }
+            const codeValue = emailCode.value.trim();
+            if (!/^\d{6}$/.test(codeValue)) throw new Error('请输入 6 位邮箱验证码');
+            data = await api('/api/auth/verify-email', { method: 'POST', body: { email: pendingEmail, code: codeValue } });
+            clearInterval(cooldownTimer);
+            finishLogin(data, '邮箱验证成功，已登录');
+            return;
           } else {
             data = await api('/api/auth/login', {
               method: 'POST',
               body: { username: username.value.trim(), password: password.value },
             });
           }
-          auth = { ...data.account, cards: data.cards || [], token: data.token };
-          updateAuthButton();
-          closeModal();
-          if (state.view === 'tvbox') renderTvbox();
-          else if (state.view === 'home') renderHome();
+          finishLogin(data);
         } catch (error) {
           if (error.code === 'EMAIL_UNVERIFIED') {
             openVerifyModal(error.email || (email && email.value.trim()) || '');
@@ -1561,28 +1666,58 @@ function accountCenterCards() {
       const me = await res.json();
       auth = { ...me.account, cards: me.cards || [], token: auth.token || me.token };
     } catch (error) { flash(error.message || '账号信息加载失败，显示的是缓存数据', 'warn'); }
-    const statusText = auth.status === 'active' ? '正常' : '已停用';
+    const activated = isActivated(auth);
+    const expired = auth.status === 'active' && !auth.permanent && Boolean(auth.expiresAt) && Number(auth.daysLeft) <= 0;
+    const statusText = auth.status !== 'active' ? '已停用' : activated ? '正常' : expired ? '已过期' : '未激活';
     const cards = auth.cards || [];
     const planBadge = auth.permanent
       ? { text: '永久会员', cls: 'gold' }
-      : auth.expiresAt
-        ? (auth.daysLeft <= 3 ? { text: '即将到期', cls: 'hot' } : { text: '有效会员', cls: 'teal' })
-        : { text: '未开通', cls: 'muted' };
+      : expired
+        ? { text: '已过期', cls: 'hot' }
+        : auth.expiresAt
+          ? (auth.daysLeft <= 3 ? { text: '即将到期', cls: 'hot' } : { text: '有效会员', cls: 'teal' })
+          : { text: '未开通', cls: 'muted' };
     const leftDaysText = auth.permanent ? '永久' : auth.expiresAt ? `${auth.daysLeft} 天` : '—';
     const expiryText = auth.permanent
       ? '永久有效'
       : auth.expiresAt
         ? `到期时间：${new Date(auth.expiresAt).toLocaleString()}（剩 ${auth.daysLeft} 天）`
-        : '未激活（添加授权码后自动激活）';
+        : '未激活（填写激活码后立即激活）';
     const expiryValueCls = auth.permanent ? 'permanent' : (auth.expiresAt && auth.daysLeft <= 3 ? 'warn' : '');
     const subText = [
       auth.id ? `ID ${auth.id}` : '',
       auth.createdAt ? `加入于 ${new Date(auth.createdAt).toLocaleDateString()}` : '',
     ].filter(Boolean).join(' · ');
     // 已激活的会员不再展示授权码明文，减少卡密泄露面。
-    const activated = Boolean(auth.permanent || (auth.expiresAt && Number(auth.daysLeft) > 0));
-    const renew = el('input', { placeholder: '输入新授权码/激活码，保存后自动续期', maxlength: '64' });
+    const renew = el('input', { placeholder: activated ? '输入新授权码/激活码，保存后自动续期' : '输入激活码，激活后即可使用片库与直播', maxlength: '64' });
     const err = el('p', { class: 'auth-error' });
+    // 续期 / 激活：未激活或已过期账号置顶展示激活入口，激活后放在底部用于续期
+    const renewBlock = el('div', { class: 'acct-block' }, [
+      el('h4', { class: 'acct-block-title' }, activated ? '输入授权码续期' : '填写激活码激活账号'),
+      activated ? null : el('p', { class: 'auth-hint' }, '账号尚未激活或已过期：输入站长提供的激活码，保存后立即开通授权。'),
+      el('div', { class: 'acct-renew-row' }, [
+        renew,
+        el('button', {
+          class: 'btn small',
+          type: 'button',
+          onclick: async () => {
+            err.textContent = '';
+            try {
+              const data = await api('/api/auth/renew', { method: 'POST', body: { code: renew.value.trim() } });
+              auth = { ...data.account, cards: data.cards || [], token: auth.token };
+              renew.value = '';
+              flash(activated ? '续期成功' : '激活成功，已开通授权');
+              openAccountModal();
+              if (state.view === 'tvbox') renderTvbox();
+              else if (state.view === 'home') renderHome();
+            } catch (error) {
+              err.textContent = error.message;
+            }
+          },
+        }, activated ? '保存并续期' : '激活账号'),
+      ]),
+      err,
+    ]);
     modalCard.appendChild(el('button', { class: 'modal-close', type: 'button', 'aria-label': '关闭', onclick: closeModal }, '×'));
     modalCard.appendChild(el('div', { class: 'acct-view' }, [
       // 头部：渐变头像 + 账号名 + 徽章 + 账号元信息
@@ -1592,7 +1727,7 @@ function accountCenterCards() {
           el('h3', { class: 'acct-name' }, auth.username || '未命名账号'),
           subText ? el('p', { class: 'acct-sub' }, subText) : null,
           el('div', { class: 'acct-tags' }, [
-            el('span', { class: `acct-badge ${auth.status === 'active' ? 'teal' : 'muted'}` }, statusText),
+            el('span', { class: `acct-badge ${activated ? 'teal' : 'muted'}` }, statusText),
             el('span', { class: `acct-badge ${planBadge.cls}` }, planBadge.text),
           ]),
         ]),
@@ -1601,7 +1736,7 @@ function accountCenterCards() {
       el('div', { class: 'acct-stats' }, [
         el('div', { class: 'acct-stat' }, [
           el('span', { class: 'acct-stat-label' }, '会员状态'),
-          el('strong', { class: `acct-stat-value ${auth.status === 'active' ? 'teal' : 'muted'}` }, statusText),
+          el('strong', { class: `acct-stat-value ${activated ? 'teal' : 'muted'}` }, statusText),
         ]),
         el('div', { class: 'acct-stat' }, [
           el('span', { class: 'acct-stat-label' }, '剩余时长'),
@@ -1617,6 +1752,8 @@ function accountCenterCards() {
         el('span', { class: 'acct-status-label' }, '会员有效期'),
         el('span', { class: `acct-status-value ${expiryValueCls}` }, expiryText),
       ]),
+      // 未激活/已过期：激活入口置顶
+      activated ? null : renewBlock,
       // 我的授权码（只读置灰，点「修改」可编辑）；已激活后隐藏，仅保留续期入口
       activated ? null : el('div', { class: 'acct-block' }, [
         el('h4', { class: 'acct-block-title' }, '我的授权码'),
@@ -1624,30 +1761,8 @@ function accountCenterCards() {
       ]),
       // 第三方账号绑定：绑定后可一键登录
       oauthBindingsBlock(),
-      // 续期
-      el('div', { class: 'acct-block' }, [
-        el('h4', { class: 'acct-block-title' }, '输入授权码续期'),
-        el('div', { class: 'acct-renew-row' }, [
-          renew,
-          el('button', {
-            class: 'btn small',
-            type: 'button',
-            onclick: async () => {
-              err.textContent = '';
-              try {
-                const data = await api('/api/auth/renew', { method: 'POST', body: { code: renew.value.trim() } });
-                auth = { ...data.account, cards: data.cards || [], token: auth.token };
-                renew.value = '';
-                openAccountModal();
-                if (state.view === 'tvbox') renderTvbox();
-              } catch (error) {
-                err.textContent = error.message;
-              }
-            },
-          }, '保存并续期'),
-        ]),
-        err,
-      ]),
+      // 已激活账号的续期入口
+      activated ? renewBlock : null,
       el('div', { class: 'acct-foot' }, [
         el('button', {
           class: 'btn small ghost',
@@ -1694,6 +1809,11 @@ function accountCenterCards() {
         const data = await api('/api/auth/verify-email', { method: 'POST', body: { email: target, code: code.value.trim() } });
         auth = { ...data.account, cards: data.cards || [], token: data.token };
         updateAuthButton();
+        if (!isActivated(auth)) {
+          flash('邮箱验证成功，请在个人中心填写激活码激活账号');
+          openAccountModal();
+          return;
+        }
         closeModal();
         flash('邮箱验证成功，已登录');
         if (state.view === 'tvbox') renderTvbox();
@@ -1760,6 +1880,7 @@ function accountCenterCards() {
   // 统一在这里清掉过期会话并弹授权框；每轮播放只弹一次，避免重复重建表单。
   let liveAuthPrompted = false;
   function noteLiveUnauthorized() {
+    if (noteLiveNotActivated()) return;
     const wasAuthed = Boolean(auth);
     auth = null;
     updateAuthButton();
@@ -1767,6 +1888,12 @@ function accountCenterCards() {
     liveAuthPrompted = true;
     liveStatus(wasAuthed ? '账号未授权：请重新登录或续期后再观看直播' : '暂未登陆账号：直播需要授权，未授权不可用');
     openAuthModal('login', wasAuthed ? '账号未授权' : '暂未登陆账号');
+  }
+  function noteLiveNotActivated() {
+    if (!(auth && auth.status === 'active' && !isActivated(auth))) return false;
+    liveStatus('账号未激活或已过期：请在个人中心填写激活码后再观看直播');
+    if (modal.classList.contains('hidden')) openAccountModal();
+    return true;
   }
 
   function stopLivePlayback() {
@@ -2840,12 +2967,14 @@ function accountCenterCards() {
     const panel = el('div', { class: 'panel' });
     app.appendChild(panel);
     panel.appendChild(el('h3', {}, '配置地址'));
-    // 账号 token 注入配置地址
-    const token = auth ? auth.token : '';
+    // 账号 token 注入配置地址（未激活或已过期账号不提供授权令牌）
+    const activated = isActivated(auth);
+    const token = auth && activated ? auth.token : '';
     if (site.requireCard && !token) {
+      const needActivate = Boolean(auth && !activated);
       panel.appendChild(el('div', { class: 'banner warn', style: 'margin-bottom:10px' }, [
-        '未登录：登录后即可获取带授权令牌的 TVBox 配置地址。',
-        el('button', { class: 'btn small', style: 'margin-left:10px', onclick: () => openAuthModal('login') }, '登录 / 注册'),
+        needActivate ? '账号未激活或已过期：请在个人中心填写激活码后再获取 TVBox 配置地址。' : '未登录：登录后即可获取带授权令牌的 TVBox 配置地址。',
+        el('button', { class: 'btn small', style: 'margin-left:10px', onclick: () => (needActivate ? openAccountModal() : openAuthModal('login')) }, needActivate ? '去激活' : '登录 / 注册'),
       ]));
     }
     const row = el('div', { class: 'copy-row' });
@@ -2872,7 +3001,7 @@ function accountCenterCards() {
     const pre = el('pre', { class: 'json' }, '加载中…');
     panel.appendChild(pre);
     if (site.requireCard && !token) {
-      pre.textContent = '登录后显示配置内容。';
+      pre.textContent = auth ? '账号未激活或已过期，请在个人中心填写激活码后刷新。' : '登录后显示配置内容。';
       return;
     }
     try {
@@ -3202,7 +3331,7 @@ function accountCenterCards() {
         ['POST', '/api/live/refresh', '强制重新采集直播（需后台会话 + 同源）', '—'],
       ]],
       ['账号', [
-        ['POST', '/api/auth/register', '注册并发送邮箱验证邮件（需激活码）', 'username、password、email、code'],
+        ['POST', '/api/auth/register', '注册并发送邮箱验证邮件（激活码在个人中心填写）', 'username、password、email'],
         ['POST', '/api/auth/verify-email', '用 6 位验证码完成邮箱验证并登录', 'email、code'],
         ['GET', '/api/auth/verify-email', '邮件一键验证链接，成功后跳回首页并登录', 'token'],
         ['POST', '/api/auth/resend-verification', '重新发送验证邮件', 'email'],
@@ -3321,7 +3450,12 @@ function accountCenterCards() {
       if (verified) {
         await refreshAuth();
         updateAuthButton();
-        flash('邮箱验证成功，已登录');
+        if (auth && !isActivated(auth)) {
+          flash('邮箱验证成功，请在个人中心填写激活码激活账号');
+          openAccountModal();
+        } else {
+          flash('邮箱验证成功，已登录');
+        }
       } else {
         flash('验证链接无效或已过期，请重新发送验证邮件', 'warn');
         openAuthModal('login');

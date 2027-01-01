@@ -112,6 +112,7 @@ function accountView(row) {
     email: row.email || '',
     emailVerified: Number(row.email_verified) === 1,
     pending: row.status === 'pending',
+    activated: accountUsable(row),
   };
 }
 
@@ -1124,7 +1125,8 @@ class D1AdminStore {
       const exists = await this.db.first('SELECT status FROM accounts WHERE email_key = ?', [emailValue]);
       if (exists) throw new Error(exists.status === 'pending' ? '该邮箱已注册，请查收验证邮件或重新发送' : '该邮箱已被使用');
     }
-    const card = await this._cardForActivation(code);
+    const keyCode = str(code, 64).toUpperCase();
+    const card = keyCode ? await this._cardForActivation(keyCode) : null;
     const nowMs = now();
     const secrets = requireEmail ? verificationSecrets() : null;
     const status = requireEmail ? 'pending' : 'active';
@@ -1147,14 +1149,16 @@ class D1AdminStore {
       if (secrets) {
         await this.db.run('UPDATE accounts SET email_code=? WHERE id=?', [codeHash(accountId, secrets.code), accountId]);
       }
-      const consumed = await this.db.run(
-        `UPDATE card_keys SET status='used', used_at=?, account_id=?
-         WHERE code=? AND (status='unused' OR (status='used' AND account_id IS NULL))`,
-        [nowMs, accountId, card.code],
-      );
-      if (!consumed.changes) throw new Error('激活码已被使用');
-      const term = cardTerm(card.days, nowMs);
-      await this.db.run('UPDATE accounts SET permanent=?, expires_at=? WHERE id=?', [term.permanent, term.expiresAt, accountId]);
+      if (card) {
+        const consumed = await this.db.run(
+          `UPDATE card_keys SET status='used', used_at=?, account_id=?
+           WHERE code=? AND (status='unused' OR (status='used' AND account_id IS NULL))`,
+          [nowMs, accountId, card.code],
+        );
+        if (!consumed.changes) throw new Error('激活码已被使用');
+        const term = cardTerm(card.days, nowMs);
+        await this.db.run('UPDATE accounts SET permanent=?, expires_at=? WHERE id=?', [term.permanent, term.expiresAt, accountId]);
+      }
     } catch (error) {
       // D1 不支持交互式事务：建号后续步骤失败时回滚已插入的账号行。
       if (accountId) { try { await this.db.run('DELETE FROM accounts WHERE id=?', [accountId]); } catch {} }
@@ -1182,7 +1186,7 @@ class D1AdminStore {
       error.email = row.email || '';
       throw error;
     }
-    if (!accountUsable(row)) throw new Error('账号未激活或已过期，请使用激活码续期');
+    // 未激活或已过期也允许登录：登录后仅能进入个人中心填写激活码，片库等授权接口仍由 accountFromToken 拦截。
     await this.db.run('UPDATE accounts SET last_login_at=? WHERE id=?', [now(), row.id]);
     return { account: await this.getAccount(row.id), token: await this._issueToken(row.id, { ua, ip }) };
   }
@@ -1549,6 +1553,17 @@ class D1AdminStore {
       [tokenHash(token), now()],
     );
     return accountUsable(row) ? accountView(row) : null;
+  }
+
+  // 个人中心会话：只要求 token 有效且账号为 active，未激活/已过期账号也可读取自身信息与填写激活码。
+  async sessionAccountFromToken(token) {
+    if (!token) return null;
+    const row = await this.db.first(
+      `SELECT a.* FROM account_tokens t JOIN accounts a ON a.id = t.account_id
+       WHERE t.token = ? AND t.expires_at > ?`,
+      [tokenHash(token), now()],
+    );
+    return row && row.status === 'active' ? accountView(row) : null;
   }
 
   async tokenStatus(token) {

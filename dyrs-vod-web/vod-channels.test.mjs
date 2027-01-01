@@ -78,6 +78,6 @@ test('频道页按栏目分组渲染，分组标题有样式', () => {
 });
 
 test('静态资源版本串随本次前端改动更新', () => {
-  assert.match(index, /app\.js\?v=20270101a/);
-  assert.match(index, /styles\.css\?v=20270101a/);
+  assert.match(index, /app\.js\?v=20270101b/);
+  assert.match(index, /styles\.css\?v=20270101b/);
 });
