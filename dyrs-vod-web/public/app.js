@@ -1123,15 +1123,59 @@
   const playbackPrefetchSeen = new Map();
   function prefetchPlayback(vodId) {
     const id = String(vodId || '').trim();
-    if (!id || !auth || !auth.token) return;
+    if (!id || !auth || !auth.token) return Promise.resolve('');
     const now = Date.now();
-    if (now - (playbackPrefetchSeen.get(id) || 0) < 120000) return;
-    playbackPrefetchSeen.set(id, now);
+    const hit = playbackPrefetchSeen.get(id);
+    if (hit && now - hit.at < 120000) return hit.task;
     if (playbackPrefetchSeen.size > 120) {
-      for (const [k, t] of playbackPrefetchSeen) if (now - t > 120000) playbackPrefetchSeen.delete(k);
+      for (const [k, item] of playbackPrefetchSeen) if (now - item.at > 120000) playbackPrefetchSeen.delete(k);
     }
     const watchPath = `/watch.m3u8?id=${encodeURIComponent(id)}&p=0`;
-    fetch(authLink(watchPath), { credentials: 'same-origin' })
+    const task = fetch(authLink(watchPath), { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.text() : ''))
+      .catch(() => '');
+    playbackPrefetchSeen.set(id, { at: now, task });
+    return task;
+  }
+
+  // 桌面端首片分片预取：打开详情后，等首集清单到手再后台预取第一段分片（常见约 1MB，
+  // 用浏览器 HTTP 缓存存住，点击播放后 HLS 可直接命中缓存）。只在桌面端、非省流量模式、
+  // 非 2G 网络下启用，且每个页面会话最多 3 次，避免移动端额外消耗流量。
+  const segmentPrefetchSeen = new Map();
+  let segmentPrefetchCount = 0;
+  const SEGMENT_PREFETCH_MAX = 3;
+  function canPrefetchFirstSegment() {
+    try {
+      const conn = typeof navigator !== 'undefined' ? navigator.connection : null;
+      if (conn && (conn.saveData || /(^|-)2g$/i.test(String(conn.effectiveType || '')))) return false;
+      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return false;
+      return true;
+    } catch { return false; }
+  }
+  async function prefetchFirstSegment(vodId) {
+    const id = String(vodId || '').trim();
+    if (!id || !auth || !auth.token || !canPrefetchFirstSegment()) return;
+    if (segmentPrefetchCount >= SEGMENT_PREFETCH_MAX) return;
+    const now = Date.now();
+    if (now - (segmentPrefetchSeen.get(id) || 0) < 120000) return;
+    segmentPrefetchSeen.set(id, now);
+    if (segmentPrefetchSeen.size > 120) {
+      for (const [k, t] of segmentPrefetchSeen) if (now - t > 120000) segmentPrefetchSeen.delete(k);
+    }
+    const text = await prefetchPlayback(id);
+    if (!text || !String(text).trimStart().startsWith('#EXTM3U')) return;
+    const line = String(text).split(/\r?\n/).find((l) => { const t = l.trim(); return t && !t.startsWith('#'); });
+    if (!line) return;
+    let segUrl = '';
+    try {
+      const watchPath = `/watch.m3u8?id=${encodeURIComponent(id)}&p=0`;
+      const parsed = new URL(line.trim(), new URL(authLink(watchPath), location.href));
+      // 只预取跨源 CDN 直链分片；本站 /vod-seg 代理分片不预取，避免重复占用 Worker 回源。
+      if (parsed.origin === location.origin) return;
+      segUrl = parsed.toString();
+    } catch { return; }
+    segmentPrefetchCount += 1;
+    fetch(segUrl, { credentials: 'omit' })
       .then((r) => (r.ok ? r.arrayBuffer() : null))
       .catch(() => {});
   }
@@ -1142,6 +1186,8 @@
     modalCard.appendChild(spinner());
     // 与详情请求并行预取首集清单：详情返回即可播放，移动端点击也能省掉串行等待。
     prefetchPlayback(vodId);
+    // 桌面端在详情打开后继续预取首段分片（内部会等清单到手并做端侧/流量限制）。
+    prefetchFirstSegment(vodId);
     try {
       const data = await api(`/api/vod/detail?ids=${encodeURIComponent(vodId)}`);
       const d = (Array.isArray(data.list) && data.list[0]) || data;
