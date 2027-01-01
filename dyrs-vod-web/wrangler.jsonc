@@ -30,7 +30,8 @@
   },
   // 自定义域：域名 zone 与本 Worker 同账号（Ly1644777），deploy 时自动绑定并签发证书。
   "routes": [
-    { "pattern": "quying.de5.net", "custom_domain": true }
+    { "pattern": "quying.de5.net", "custom_domain": true },
+    { "pattern": "quying.aiclaw007.cn", "custom_domain": true }
   ],
   // 数据库：Cloudflare D1（免费 SQLite，免绑卡）——当前线上主存储。
   // Hyperdrive/Neon 保留作备份配置：D1 绑定 DB 缺失时 db-layer 才回退 Hyperdrive。
