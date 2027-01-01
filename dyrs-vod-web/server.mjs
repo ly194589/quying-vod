@@ -864,7 +864,14 @@ function rewriteVodPlaylist(text, base, secret, manifestUrl) {
   }).join('\n');
 }
 
+// 改写后的点播清单在 isolate 内短时缓存：同一影片/清晰度的后续播放、刷新与重试直接命中，
+// 不再重复等待「实时采集详情 + 回源上游清单」两段串行耗时。令牌为本站加密地址，不含用户凭证。
+const VOD_PLAYLIST_CACHE = new Map();
+const VOD_PLAYLIST_TTL = 2 * 60 * 1000;
 async function fetchVodPlaylist(target, base, secret) {
+  const cacheKey = `${base}|${target}`;
+  const cached = VOD_PLAYLIST_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.ts < VOD_PLAYLIST_TTL) return cached.text;
   const attempt = () => httpGetText(target, {
     headers: { ...vodUpstreamHeaders(target), Accept: 'application/vnd.apple.mpegurl,application/x-mpegURL,*/*', 'Accept-Encoding': 'identity' },
     timeout: UPSTREAM_TIMEOUT_MS,
@@ -894,7 +901,13 @@ async function fetchVodPlaylist(target, base, secret) {
   const mediaUrl = new URL(target);
   const adRule = m3u8AdRule(mediaUrl);
   if (adRule) body = filterM3u8(body, mediaUrl, adRule);
-  return rewriteVodPlaylist(body, base, secret, target);
+  const rewritten = rewriteVodPlaylist(body, base, secret, target);
+  VOD_PLAYLIST_CACHE.set(cacheKey, { text: rewritten, ts: Date.now() });
+  if (VOD_PLAYLIST_CACHE.size > 8) {
+    const oldest = VOD_PLAYLIST_CACHE.keys().next().value;
+    VOD_PLAYLIST_CACHE.delete(oldest);
+  }
+  return rewritten;
 }
 
 // signTarget 可选：提供时给每个分片地址追加 &sig=，/live-seg 侧据此校验。
@@ -5178,6 +5191,14 @@ async function handleRequest(req, res) {
       } catch (error) {
         sendJson(res, (error && error.status) || 502, { ok: false, error: String((error && error.message) || error) });
       }
+      return;
+    }
+    // 分片直接 302 到上游媒体 CDN：浏览器/播放器用自己的网络就近下载，
+    // 不再经 Worker 中转（中转单分片实测 20–40 秒，超过 hls.js 分片超时导致「片源暂时不可用」）。
+    // 广告分片已在清单改写阶段（m3u8AdRule/filterM3u8）过滤掉；分片令牌由本站签发，无法被伪造为任意地址。
+    if (p === '/vod-seg') {
+      res.writeHead(302, { Location: target, 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+      res.end();
       return;
     }
     const r = await httpGetText(target, {

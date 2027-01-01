@@ -170,15 +170,14 @@ test('海报回源放宽超时并在失败时回退浏览器直取', () => {
   assert.doesNotMatch(serverSrc, /img-debug/);
 });
 
-test('点播分片跟随跨源 302：媒体 CDN 跳到另一域名仍能取到分片', async () => {
-  // 厂长分片 xgplay*.dibgrt.com 会 302 到 *.zhuihuidian.icu：不放行跨源跳转时整条线都是 502。
+test('点播分片 302 到上游 CDN 直连：不再由 Worker 中转分片', async () => {
+  // 分片经 Worker 中转在线上实测 20–40 秒，超过 hls.js 分片超时；改为 302 让播放器直连 CDN。
   const res = await request(port, '/watch.m3u8?id=cz-100&p=0');
   assert.equal(res.status, 200);
   assert.match(res.body, /#EXTM3U/);
   const seg = res.body.split('\n').find((line) => line.includes('/vod-seg'));
   assert.ok(seg, '清单里应有改写后的分片链接');
   const segRes = await request(port, seg.replace(/^https?:\/\/[^/]+/, ''));
-  assert.equal(segRes.status, 200);
-  assert.equal(segRes.headers['content-type'], 'video/mp2t');
-  assert.ok(segRes.body.length > 0);
+  assert.equal(segRes.status, 302);
+  assert.match(String(segRes.headers.location || ''), /^http:\/\/127\.0\.0\.1:\d+\/media\//);
 });

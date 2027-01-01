@@ -46,6 +46,6 @@ test('下载页具备独立视觉与响应式布局', () => {
 });
 
 test('静态资源版本串随下载页改动更新', () => {
-  assert.match(index, /app\.js\?v=20270101d/);
-  assert.match(index, /styles\.css\?v=20270101d/);
+  assert.match(index, /app\.js\?v=20270101e/);
+  assert.match(index, /styles\.css\?v=20270101e/);
 });

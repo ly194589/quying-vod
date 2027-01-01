@@ -473,8 +473,18 @@ export async function createWorkersPostgresStores(env, { initialPassword } = {})
     const catalogStore = new PgCatalogStore(pool);
     const adminStore = new PgAdminStore(pool, { initialPassword });
     if (!workersSchemaReady) {
-      await catalogStore.initSchema();
-      await adminStore.init();
+      // 线上库表已初始化过；冷启动每次重跑整套 DDL + 默认设置写入实测要 5 秒左右，
+      // 并发冷启动还会超过 10 秒超时导致账号/播放接口 503。这里先查 settings 表是否存在，
+      // 存在则直接视为就绪；仅首次建库或显式 PG_FORCE_INIT=1 时才执行完整初始化。
+      let needsInit = String(env.PG_FORCE_INIT || '') === '1';
+      if (!needsInit) {
+        const check = await pool.query("SELECT to_regclass('public.settings') AS name");
+        needsInit = !(check && check.rows && check.rows[0] && check.rows[0].name);
+      }
+      if (needsInit) {
+        await catalogStore.initSchema();
+        await adminStore.init();
+      }
       workersSchemaReady = true;
     }
     return { catalogStore, adminStore, backend: 'postgres', close: async () => { await pool.end(); } };
