@@ -125,7 +125,6 @@ function accountUsable(row, nowMs = now()) {
 function oauthProviderKey(value) {
   const raw = String(value || '').trim().toLowerCase();
   if (raw === 'google' || raw === 'github') return raw;
-  if (/^foxccs_[a-z0-9]{1,16}$/.test(raw)) return raw;
   return '';
 }
 
@@ -1190,7 +1189,7 @@ class D1AdminStore {
 
   async _provisionOAuthAccount({ provider, subject, email }) {
     const emailValue = email || '';
-    const channel = provider.startsWith('foxccs_') ? provider.slice(7) : provider;
+    const channel = provider;
     const uidPart = String(subject).replace(/[^A-Za-z0-9]/g, '').toLowerCase().slice(0, 8);
     const rawBase = emailValue ? emailValue.split('@')[0] : `${channel}_${uidPart}`;
     let base = rawBase.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);

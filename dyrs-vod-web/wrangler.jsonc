@@ -3,7 +3,7 @@
   "name": "quying-vod",
   "main": "worker.mjs",
   // 保留控制台里手动配置的变量：此前 GitHub 推送触发的 wrangler deploy 会把
-  // 未写进本文件的仪表盘变量一并清掉（聚合登录等第三方凭据因此消失）。
+  // 未写进本文件的仪表盘变量一并清掉（第三方登录凭据因此消失）。
   "keep_vars": true,
   "compatibility_date": "2025-09-23",
   "compatibility_flags": ["nodejs_compat"],

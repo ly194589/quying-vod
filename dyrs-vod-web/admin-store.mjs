@@ -120,11 +120,10 @@ function accountUsable(row, nowMs = now()) {
   return row.expires_at != null && Number(row.expires_at) > nowMs;
 }
 
-// 第三方身份来源：内置 Google/GitHub 直连，聚合登录按渠道记为 foxccs_<type>。
+// 第三方身份来源：Google / GitHub 直连 OAuth。
 function oauthProviderKey(value) {
   const raw = String(value || '').trim().toLowerCase();
   if (raw === 'google' || raw === 'github') return raw;
-  if (/^foxccs_[a-z0-9]{1,16}$/.test(raw)) return raw;
   return '';
 }
 
@@ -728,11 +727,11 @@ export class AdminStore {
   }
 
   // 第三方身份首次登录且未绑定账号时自动建号。
-  // 有邮箱用邮箱前缀做用户名；聚合登录没有邮箱，用「渠道_uid 片段」。
+  // 有邮箱用邮箱前缀做用户名；没有邮箱时用「provider_uid 片段」。
   // 无邮箱时 email/email_key 必须为 NULL，否则多个空串会撞唯一索引。
   _provisionOAuthAccount({ provider, subject, email }) {
     const emailValue = email || '';
-    const channel = provider.startsWith('foxccs_') ? provider.slice(7) : provider;
+    const channel = provider;
     const uidPart = String(subject).replace(/[^A-Za-z0-9]/g, '').toLowerCase().slice(0, 8);
     const rawBase = emailValue ? emailValue.split('@')[0] : `${channel}_${uidPart}`;
     let base = rawBase.replace(/[^A-Za-z0-9_]/g, '').slice(0, 16);
@@ -793,8 +792,7 @@ export class AdminStore {
     return { account: this.getAccount(row.id), token: this._issueToken(row.id, { ua, ip }) };
   }
 
-  // 第三方身份绑定：聚合登录只给 social_uid、没有邮箱，必须由本站账号主动绑定，
-  // 绑定后该身份即可直接登录本站（不自动建号）。
+  // 第三方身份绑定：记录第三方身份与本站账号的对应关系，登录时按绑定直接登录，账号面板可解绑。
   findOAuthAccount(provider, subject) {
     const prov = oauthProviderKey(provider);
     const sub = str(subject, 128);

@@ -112,7 +112,7 @@
   // ---- 账号：HttpOnly Cookie 会话 + 登录/注册弹窗 ----
   let auth = null;
   // 第三方登录入口开关：由服务端 /api/auth/oauth/providers 决定，未配置时隐藏按钮。
-  let oauthConfig = { google: false, github: false, foxccs: false, foxccsTypes: [] };
+  let oauthConfig = { google: false, github: false };
 
   async function refreshOAuthProviders() {
     try {
@@ -120,12 +120,9 @@
       if (!res.ok) return;
       const data = await res.json();
       if (data && data.ok && data.providers) {
-        const types = Array.isArray(data.providers.foxccsTypes) ? data.providers.foxccsTypes : [];
         oauthConfig = {
           google: Boolean(data.providers.google),
           github: Boolean(data.providers.github),
-          foxccs: Boolean(data.providers.foxccs) && types.length > 0,
-          foxccsTypes: types.map((item) => ({ type: String(item.type || ''), label: String(item.label || item.type || '') })).filter((item) => item.type),
         };
       }
     } catch { /* 忽略：未配置或离线时只保留账号密码登录 */ }
@@ -1350,24 +1347,7 @@
     return el('label', { class: 'auth-field' }, [el('span', {}, label), input]);
   }
 
-  // 狐狸聚合登录按钮组：登录弹窗走 /start，账号面板绑定走 /start?bind=1。
-  const FOXCCS_MARKS = {
-    qq: 'Q', wx: '微', sina: 'S', baidu: 'B', douyin: 'D', google: 'G',
-    microsoft: 'M', huawei: 'H', dingtalk: '钉', feishu: '飞', wework: 'W',
-    gitee: 'Ge', github: 'GH', alipay: 'A',
-  };
-  function foxccsButtons(bind) {
-    const row = el('div', { class: 'oauth-row foxccs-row' });
-    for (const item of oauthConfig.foxccsTypes) {
-      const href = `/api/auth/oauth/foxccs/start?type=${encodeURIComponent(item.type)}${bind ? '&bind=1' : ''}`;
-      row.appendChild(el('a', { class: 'oauth-btn', href }, [
-        el('span', { class: `oauth-mark foxccs ${item.type}` }, FOXCCS_MARKS[item.type] || item.label.slice(0, 1)), item.label,
-      ]));
-    }
-    return row;
-  }
-
-  // 账号面板里的「第三方账号绑定」区块：列出已绑定身份，可解绑；未绑定的渠道给出绑定入口。
+  // 账号面板里的「第三方账号绑定」区块：列出已绑定身份，可解绑。
   function oauthBindingsBlock() {
     const wrap = el('div', { class: 'acct-block' });
     wrap.appendChild(el('h4', { class: 'acct-block-title' }, '第三方账号绑定'));
@@ -1375,36 +1355,6 @@
     const err = el('p', { class: 'auth-error' });
     const render = (bindings) => {
       clear(list);
-      const bound = new Set(bindings.map((b) => b.provider));
-      for (const item of oauthConfig.foxccsTypes) {
-        const provider = `foxccs_${item.type}`;
-        const hit = bindings.find((b) => b.provider === provider);
-        const row = el('div', { class: `acct-bind-row${hit ? ' bound' : ''}` }, [
-          el('span', { class: 'acct-bind-main' }, [
-            el('span', { class: `oauth-mark foxccs ${item.type}` }, FOXCCS_MARKS[item.type] || item.label.slice(0, 1)),
-            el('span', { class: 'acct-bind-name' }, item.label),
-          ]),
-          el('span', { class: `acct-bind-state${hit ? ' on' : ''}` }, hit ? '已绑定' : '未绑定'),
-          hit
-            ? el('button', {
-              class: 'btn small ghost',
-              type: 'button',
-              onclick: async () => {
-                err.textContent = '';
-                try {
-                  await api('/api/auth/oauth/unbind', { method: 'POST', body: { provider, subject: hit.subject } });
-                  flash(`已解绑${item.label}`);
-                  openAccountModal();
-                } catch (error) { err.textContent = error.message; }
-              },
-            }, '解绑')
-            : el('a', {
-              class: 'btn small ghost',
-              href: `/api/auth/oauth/foxccs/start?type=${encodeURIComponent(item.type)}&bind=1`,
-            }, '绑定'),
-        ]);
-        list.appendChild(row);
-      }
       for (const item of bindings) {
         if (item.provider === 'google' || item.provider === 'github') {
           list.appendChild(el('div', { class: 'acct-bind-row bound' }, [
@@ -1483,7 +1433,7 @@
       }
       const submit = el('button', { class: 'btn auth-submit', type: 'submit' }, tab === 'login' ? '登录' : '注册并发送验证');
       children.push(submit, err);
-      if (oauthConfig.google || oauthConfig.github || oauthConfig.foxccs) {
+      if (oauthConfig.google || oauthConfig.github) {
         children.push(el('div', { class: 'auth-divider' }, '或使用第三方账号'));
         const row = el('div', { class: 'oauth-row' });
         if (oauthConfig.google) {
@@ -1497,7 +1447,6 @@
           ]));
         }
         children.push(row);
-        if (oauthConfig.foxccs) children.push(foxccsButtons(false));
       }
       const form = el('form', { class: 'auth-form' }, children);
       form.addEventListener('submit', async (event) => {
