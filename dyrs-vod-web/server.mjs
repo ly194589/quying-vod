@@ -953,24 +953,37 @@ async function fetchVodPlaylist(target, base, secret) {
 
 // 依次尝试主线路与同一集的备用线路：优先选分片可直连 CDN 的那条，避免默认线路分片
 // 需要上游 Referer（浏览器直连会 403）或中转太慢导致「片源暂时不可用」。
-async function fetchVodPlaylistPreferDirect(targets, base, secret) {
-  const ordered = [];
-  for (const raw of targets || []) {
-    const target = String(raw || '').trim();
-    if (target && !ordered.includes(target)) ordered.push(target);
-  }
+async function fetchVodPlaylistPreferDirect(targets, base, secret, moreTargets) {
+  const tried = new Set();
   let fallback = null;
   let lastError = null;
-  for (const target of ordered.slice(0, 6)) {
-    let body;
-    try {
-      body = await fetchVodPlaylistBody(target);
-    } catch (error) {
-      lastError = error;
-      continue;
+  let attempts = 0;
+  const tryTargets = async (list) => {
+    for (const raw of list || []) {
+      const target = String(raw || '').trim();
+      if (!target || tried.has(target) || attempts >= 8) continue;
+      tried.add(target);
+      attempts += 1;
+      let body;
+      try {
+        body = await fetchVodPlaylistBody(target);
+      } catch (error) {
+        lastError = error;
+        continue;
+      }
+      if (playlistHasDirectSegments(body, target)) return buildVodPlaylist(body, target, base, secret);
+      if (!fallback) fallback = { target, body };
     }
-    if (playlistHasDirectSegments(body, target)) return buildVodPlaylist(body, target, base, secret);
-    if (!fallback) fallback = { target, body };
+    return null;
+  };
+  const first = await tryTargets(targets);
+  if (first) return first;
+  // 主线路没有可直连分片（或全部失败）时，再按需解析跨源备用线；主线路直连成功则完全跳过。
+  if (typeof moreTargets === 'function') {
+    let extra = [];
+    try { extra = await moreTargets(); } catch { extra = []; }
+    const second = await tryTargets(extra);
+    if (second) return second;
   }
   if (fallback) return buildVodPlaylist(fallback.body, fallback.target, base, secret);
   throw lastError || Object.assign(new Error('media playlist unavailable'), { status: 502 });
@@ -2396,8 +2409,52 @@ async function resolvePlayback(id, seq, refresh = false) {
   }
 }
 
+function alternatesFromGroups(groups, seq) {
+  if (!Array.isArray(groups) || !groups.length) return [];
+  let localIndex = Number(seq) || 0;
+  let groupIndex = 0;
+  for (let i = 0; i < groups.length; i += 1) {
+    if (localIndex < groups[i].length) { groupIndex = i; break; }
+    localIndex -= groups[i].length;
+  }
+  if (!groups[groupIndex]) return [];
+  return groups
+    .filter((_, i) => i !== groupIndex)
+    .map((g) => g[Math.min(localIndex, g.length - 1)])
+    .filter(Boolean)
+    .map((item) => item.url)
+    .filter(Boolean);
+}
+
+// 跨源备用线路按需解析：厂长自身线路已成功拿到可直连分片时不再等暴风检索（冷启动约 5 秒）；
+// 只有主线路失败或分片不可直连时才调用这里补充备用线。
+async function deferredAlternateTargets(id, seq) {
+  try {
+    const row = await detailForPlay(id);
+    const groups = await playGroupsFor(row);
+    return alternatesFromGroups(groups, Number(seq) || 0);
+  } catch {
+    return [];
+  }
+}
+
 async function refreshPlayback(key, id, seq) {
   const row = await detailForPlay(id);
+  const own = playableGroups(row && row.vod_play_url);
+  // 快路径：厂长条目的自身线路已覆盖该集，先用自身线路起播，不串行等待跨源对位查询；
+  // 若后续清单分片不可直连或拉取失败，再按需解析暴风备用线（见 deferredAlternateTargets）。
+  if (isCzId(id) && seq < own.flat().length) {
+    const ownEpisodes = own.flat();
+    const ep = ownEpisodes[seq];
+    const value = { media: new URL(ep.url), name: ep.name, alternates: alternatesFromGroups(own, seq), lazyAlternates: true };
+    PLAY_URL_CACHE.set(key, { value, ts: Date.now() });
+    if (PLAY_URL_CACHE.size > 2000) {
+      for (const [k, v] of PLAY_URL_CACHE) {
+        if (Date.now() - v.ts >= PLAY_URL_CACHE_TTL) PLAY_URL_CACHE.delete(k);
+      }
+    }
+    return value;
+  }
   // 厂长/暴风均为直链媒体（m3u8），无需回放页 HTML 解析。
   // 分组顺序与详情展示一致（自身源在前、跨源对位在后），p 序号才不会错位。
   const groups = await playGroupsFor(row);
@@ -2409,18 +2466,7 @@ async function refreshPlayback(key, id, seq) {
     throw error;
   }
   // 找出该集在其他线路里的对应地址（同一集序），主线路分片不可直连时用于自动回退。
-  let localIndex = seq;
-  let groupIndex = 0;
-  for (let i = 0; i < groups.length; i += 1) {
-    if (localIndex < groups[i].length) { groupIndex = i; break; }
-    localIndex -= groups[i].length;
-  }
-  const alternates = groups
-    .filter((_, i) => i !== groupIndex)
-    .map((g) => g[Math.min(localIndex, g.length - 1)])
-    .filter(Boolean)
-    .map((item) => item.url)
-    .filter(Boolean);
+  const alternates = alternatesFromGroups(groups, seq);
   const media = new URL(ep.url);
   const value = { media, name: ep.name, alternates };
   PLAY_URL_CACHE.set(key, { value, ts: Date.now() });
@@ -5249,7 +5295,12 @@ async function handleRequest(req, res) {
     }
     const secret = await liveSegSecret();
     try {
-      const text = await fetchVodPlaylistPreferDirect([resolved.media.toString(), ...(resolved.alternates || [])], base, secret);
+      const text = await fetchVodPlaylistPreferDirect(
+        [resolved.media.toString(), ...(resolved.alternates || [])],
+        base,
+        secret,
+        resolved.lazyAlternates ? () => deferredAlternateTargets(id, Number(seq)) : undefined,
+      );
       await sendVodPlaylist(res, req, text);
     } catch (error) {
       sendJson(res, (error && error.status) || 502, { ok: false, error: String((error && error.message) || error) });
@@ -5355,7 +5406,12 @@ async function handleRequest(req, res) {
     // 403/429 限流时仍自动 302 直连兜底，可播性优先。
     const secret = await liveSegSecret();
     try {
-      const text = await fetchVodPlaylistPreferDirect([media.toString(), ...(resolved.alternates || [])], base, secret);
+      const text = await fetchVodPlaylistPreferDirect(
+        [media.toString(), ...(resolved.alternates || [])],
+        base,
+        secret,
+        resolved.lazyAlternates ? () => deferredAlternateTargets(id, Number(seq)) : undefined,
+      );
       await sendVodPlaylist(res, req, text);
     } catch (error) {
       fail(error.status || 502, error);
