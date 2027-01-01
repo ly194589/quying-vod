@@ -107,6 +107,11 @@ const DELETE_METHODS = new Set([
 let mirrorDownUntil = 0;
 let lastMirror = { at: 0, ok: null, error: '' };
 let syncStateReady = false;
+// D1 初始化（建表/查询设置）也会消耗行读额度；额度耗尽或初始化失败时冷却一段时间，
+// 期间直接走 PostgreSQL，避免每个请求都先撞一次 D1 再回退导致账号接口整体 503。
+let d1InitDownUntil = 0;
+let lastD1InitError = '';
+const D1_INIT_COOLDOWN_MS = 60_000;
 
 function quoteIdent(name) {
   return `"${String(name).replace(/"/g, '""')}"`;
@@ -367,10 +372,25 @@ export async function runDualSync(env, { initialPassword } = {}) {
 // ============ 请求级双库门面 ============
 
 export async function createDualStores(env, { initialPassword } = {}) {
-  const primary = await createD1Stores(env, { initialPassword });
+  let primary = null;
+  let primaryError = '';
+  if (Date.now() < d1InitDownUntil) {
+    primaryError = lastD1InitError || 'D1 初始化失败冷却中';
+  } else {
+    try {
+      primary = await createD1Stores(env, { initialPassword });
+      d1InitDownUntil = 0;
+      lastD1InitError = '';
+    } catch (error) {
+      primaryError = String((error && error.message) || error);
+      lastD1InitError = primaryError;
+      d1InitDownUntil = Date.now() + D1_INIT_COOLDOWN_MS;
+      console.warn('[quying] D1 init failed, falling back to PostgreSQL:', primaryError);
+    }
+  }
   const db = env.DB;
 
-  // 请求内的备库（仅在 D1 失败需要回退时建立；随请求结束关闭）
+  // 请求内的备库（D1 初始化失败时直接作为主库；D1 运行时故障需要回退时建立；随请求结束关闭）
   let secondary = null;
   let secondaryTried = false;
   let secondaryError = '';
@@ -391,6 +411,12 @@ export async function createDualStores(env, { initialPassword } = {}) {
       return null;
     }
   };
+
+  // D1 初始化失败时必须以 PostgreSQL 可用为前提，避免返回一个空壳 store 让账号接口全 503。
+  if (!primary) {
+    const sec = await getSecondary();
+    if (!sec) throw new Error(`D1 与 PostgreSQL 均不可用：${primaryError || secondaryError}`);
+  }
 
   // 后台镜像：同一请求内多次写入合并成一批；不阻塞响应，由 waitUntil 延后执行。
   const pendingTables = new Map();
@@ -440,8 +466,22 @@ export async function createDualStores(env, { initialPassword } = {}) {
     }
   };
 
-  const wrapAdmin = (target) => new Proxy(target, {
+  const runSecondaryAdmin = async (prop, args) => {
+    const sec = await getSecondary();
+    if (!sec || !sec.adminStore) {
+      throw new Error(`PostgreSQL 回退不可用：${secondaryError || primaryError || '未配置'}`);
+    }
+    const result = await withTimeout(sec.adminStore[prop](...args), SECONDARY_TIMEOUT_MS, `secondary ${prop}`);
+    if (Object.prototype.hasOwnProperty.call(WRITE_SCOPE, prop)) await markSecondaryDirty(sec);
+    return result;
+  };
+
+  const wrapAdmin = (target) => new Proxy(target || {}, {
     get(store, prop, receiver) {
+      if (!target) {
+        if (typeof prop !== 'string') return undefined;
+        return (...args) => runSecondaryAdmin(prop, args);
+      }
       const value = Reflect.get(store, prop, receiver);
       if (typeof value !== 'function' || typeof prop !== 'string') return value;
       if (Object.prototype.hasOwnProperty.call(WRITE_SCOPE, prop)) {
@@ -475,11 +515,22 @@ export async function createDualStores(env, { initialPassword } = {}) {
     },
   });
 
-  // 目录/缓存只读回退（不同步，各自回源重建即可）。
-  const wrapCatalog = (target) => new Proxy(target, {
+  // 目录/缓存只读回退（不同步，各自回源重建即可）。D1 初始化失败时全部走 PostgreSQL。
+  const wrapCatalog = (target) => new Proxy(target || {}, {
     get(store, prop, receiver) {
+      if (prop === 'close') return async () => {};
+      if (!target) {
+        if (typeof prop !== 'string') return undefined;
+        return async (...args) => {
+          const sec = await getSecondary();
+          if (!sec || !sec.catalogStore || typeof sec.catalogStore[prop] !== 'function') {
+            throw new Error(`PostgreSQL 目录回退不可用：${secondaryError || primaryError || '未配置'}`);
+          }
+          return await withTimeout(sec.catalogStore[prop](...args), SECONDARY_TIMEOUT_MS, `secondary catalog.${prop}`);
+        };
+      }
       const value = Reflect.get(store, prop, receiver);
-      if (typeof value !== 'function' || typeof prop !== 'string' || prop === 'close') return value;
+      if (typeof value !== 'function' || typeof prop !== 'string') return value;
       return async (...args) => {
         try {
           return await value.apply(store, args);
@@ -494,17 +545,19 @@ export async function createDualStores(env, { initialPassword } = {}) {
   });
 
   return {
-    catalogStore: wrapCatalog(primary.catalogStore),
-    adminStore: wrapAdmin(primary.adminStore),
-    backend: 'd1+pg',
+    catalogStore: wrapCatalog(primary && primary.catalogStore),
+    adminStore: wrapAdmin(primary && primary.adminStore),
+    backend: primary ? 'd1+pg' : 'pg-fallback',
     syncStatus: () => ({
       ...lastMirror,
       coolingDown: Date.now() < mirrorDownUntil,
       secondaryError,
+      primary: primary ? 'd1' : 'pg-fallback',
+      primaryError: primaryError || '',
     }),
     close: async () => {
       try { if (secondary && secondary.close) await secondary.close(); } catch {}
-      try { if (primary.close) await primary.close(); } catch {}
+      try { if (primary && primary.close) await primary.close(); } catch {}
     },
   };
 }
