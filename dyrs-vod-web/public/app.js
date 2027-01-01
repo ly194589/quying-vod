@@ -339,11 +339,14 @@
 
   function card(item, index = 0) {
     const pic = item.vod_pic || '';
+    let hoverPrefetch = 0;
     const cardEl = el('button', {
       class: 'card',
       type: 'button',
       'aria-label': `查看 ${item.vod_name || '影片'} 详情`,
       onclick: () => openDetail(item.vod_id),
+      onmouseenter: () => { hoverPrefetch = setTimeout(() => { prefetchDetail(item.vod_id); prefetchPlayback(item.vod_id); }, 260); },
+      onmouseleave: () => clearTimeout(hoverPrefetch),
     });
     const poster = el('div', { class: 'poster loading' });
     if (pic) {
@@ -1099,10 +1102,46 @@
     return raw;
   }
 
+  // 详情预取：桌面端悬停卡片时提前拉详情，命中后端的详情/对位缓存，点击即可秒开弹窗。
+  const detailPrefetchSeen = new Map();
+  function prefetchDetail(vodId) {
+    const id = String(vodId || '').trim();
+    if (!id || !auth) return;
+    const now = Date.now();
+    if (now - (detailPrefetchSeen.get(id) || 0) < 120000) return;
+    detailPrefetchSeen.set(id, now);
+    if (detailPrefetchSeen.size > 120) {
+      for (const [k, t] of detailPrefetchSeen) if (now - t > 120000) detailPrefetchSeen.delete(k);
+    }
+    fetch(`/api/vod/detail?ids=${encodeURIComponent(id)}`, { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .catch(() => {});
+  }
+
+  // 首集播放清单预取：卡片悬停（桌面端）或打开详情时立即在后台拉 /watch.m3u8，
+  // 与详情请求并行，不再等详情返回后才开始解析；同一影片 2 分钟内只预取一次。
+  const playbackPrefetchSeen = new Map();
+  function prefetchPlayback(vodId) {
+    const id = String(vodId || '').trim();
+    if (!id || !auth || !auth.token) return;
+    const now = Date.now();
+    if (now - (playbackPrefetchSeen.get(id) || 0) < 120000) return;
+    playbackPrefetchSeen.set(id, now);
+    if (playbackPrefetchSeen.size > 120) {
+      for (const [k, t] of playbackPrefetchSeen) if (now - t > 120000) playbackPrefetchSeen.delete(k);
+    }
+    const watchPath = `/watch.m3u8?id=${encodeURIComponent(id)}&p=0`;
+    fetch(authLink(watchPath), { credentials: 'same-origin' })
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .catch(() => {});
+  }
+
   async function openDetail(vodId) {
     modal.classList.remove('hidden');
     clear(modalCard);
     modalCard.appendChild(spinner());
+    // 与详情请求并行预取首集清单：详情返回即可播放，移动端点击也能省掉串行等待。
+    prefetchPlayback(vodId);
     try {
       const data = await api(`/api/vod/detail?ids=${encodeURIComponent(vodId)}`);
       const d = (Array.isArray(data.list) && data.list[0]) || data;
@@ -1167,13 +1206,8 @@
     }
     modalCard.appendChild(playWrap);
 
-    // 预取第一集清单：打开详情后后台请求 /watch.m3u8，同时预热服务端解析/清单缓存与浏览器私缓存，
-    // 用户点击播放时清单直接命中，省掉首次 8-12 秒的实时解析等待。只预取第一集，避免浪费流量。
-    const firstEp = sources[0] && sources[0].episodes && sources[0].episodes[0];
-    const firstWatch = firstEp && vodWatchUrl(firstEp.url);
-    if (firstWatch && /^(https?:)?\//i.test(firstWatch)) {
-      fetch(firstWatch, { credentials: 'same-origin' }).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => {});
-    }
+    // 详情渲染完成后补一次预取：覆盖从播放器返回详情等没有走 openDetail 的场景（同片 2 分钟内已去重）。
+    prefetchPlayback(d && d.vod_id);
   }
 
   // ---- 网页点播播放器 ----
