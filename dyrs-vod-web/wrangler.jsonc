@@ -14,12 +14,11 @@
   "triggers": {
     "crons": ["*/10 * * * *", "0 * * * *"]
   },
-  // 海报缓存层（当前用 KV，免费且免绑卡）。
-  // 开通 R2 后优先使用 R2：取消下面注释并执行 `wrangler deploy` 即可，server.mjs 会优先读 POSTER_R2。
-  // 步骤：控制台 R2 → 开通（需绑卡）→ `wrangler r2 bucket create quying-posters` → 放开注释。
-  // "r2_buckets": [
-  //   { "binding": "POSTER_R2", "bucket_name": "quying-posters" }
-  // ],
+  // 海报缓存层：已开通 R2 并创建 quying-posters 桶，优先读写 R2（容量/写入额度比 KV 宽松，出网免费）；
+  // 边缘 Cache API 命中时连 R2 都不用读。KV 保留作兜底。
+  "r2_buckets": [
+    { "binding": "POSTER_R2", "bucket_name": "quying-posters" }
+  ],
   "kv_namespaces": [
     { "binding": "POSTER_CACHE", "id": "972ab438c73249fbadb0f1615960f3c9" }
   ],
