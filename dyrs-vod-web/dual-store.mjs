@@ -74,6 +74,7 @@ const WRITE_SCOPE = {
   registerAccount: ['accounts', 'card_keys', 'account_tokens'],
   loginAccount: ['account_tokens'],
   loginOAuthAccount: ['accounts', 'account_oauth', 'account_tokens'],
+  loginSsoAccount: ['accounts', 'account_oauth', 'account_tokens'],
   renewAccount: ['accounts', 'card_keys'],
   resendEmailVerification: ['accounts'],
   verifyEmailByToken: ['accounts', 'account_tokens'],
@@ -140,7 +141,7 @@ function pgValue(value) {
 function isBusinessError(error) {
   if (!error) return false;
   const code = String(error.code || '');
-  if (/^(EMAIL_UNVERIFIED|OAUTH_|EMAIL_SEND_FAILED)/.test(code)) return true;
+  if (/^(EMAIL_UNVERIFIED|OAUTH_|SSO_|EMAIL_SEND_FAILED)/.test(code)) return true;
   const message = String(error.message || '');
   if (!/[\u4e00-\u9fff]/.test(message)) return false;
   return !/(D1_ERROR|SQLITE|sqlite|database|数据库|network|timeout)/i.test(message);

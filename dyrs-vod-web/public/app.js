@@ -111,6 +111,9 @@
 
   // ---- 账号：HttpOnly Cookie 会话 + 登录/注册弹窗 ----
   let auth = null;
+  // 统一账号 AICLAW ID 登录入口：登录成功后 SSO 在父域 aiclaw007.cn 种下 aiclaw_sso Cookie 并跳回本站，
+  // 本站 /api/auth/me 会自动识别并下发 qy_auth，无需在弹窗里再输一次密码。
+  const SSO_LOGIN_URL = 'https://sso.aiclaw007.cn/?redirect=' + encodeURIComponent(location.origin + '/');
   // 账号是否已激活且未过期：未激活/已过期账号可登录进入个人中心填写激活码，但不能访问片库与播放。
   function isActivated(account = auth) {
     if (!account) return false;
@@ -1388,6 +1391,11 @@
           ]),
         ]),
         tabs,
+        el('a', { class: 'sso-btn', href: SSO_LOGIN_URL }, [
+          el('span', { class: 'sso-mark' }, 'ID'),
+          el('span', {}, '使用 AICLAW ID 统一账号登录'),
+        ]),
+        el('div', { class: 'auth-divider' }, '或使用本站账号'),
         authField('用户名', username),
         authField('密码', password),
       ];

@@ -1284,6 +1284,69 @@ export class PgAdminStore {
     return { account: await this.getAccount(row.id), token: await this._issueToken(row.id, { ua, ip }) };
   }
 
+  // 统一账号 AICLAW ID（sso.aiclaw007.cn）登录：按 SSO uid 绑定本站账号，首次登录自动建号。
+  // 用户名优先用统一账号用户名（重名加 _sso 后缀），试用期与第三方登录一致；老的本站同名账号不会被接管。
+  async loginSsoAccount({ subject, username, ua, ip } = {}) {
+    const sub = str(subject, 128);
+    if (!sub) throw new Error('统一账号信息不完整');
+    let rows = await this._q(
+      `SELECT a.* FROM account_oauth o JOIN accounts a ON a.id = o.account_id
+       WHERE o.provider = 'sso' AND o.subject = $1`,
+      [sub],
+    );
+    let row = rows[0];
+    if (!row) {
+      const cleaned = str(username, 32).toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 14);
+      const seed = cleaned.length >= 3 ? cleaned : 'sso_user';
+      let candidate = seed;
+      let suffix = 0;
+      for (;;) {
+        const exists = (await this._q('SELECT 1 AS x FROM accounts WHERE username_key = $1', [candidate.toLowerCase()]))[0];
+        if (!exists) break;
+        suffix += 1;
+        candidate = `${seed.slice(0, 12)}_sso${suffix}`;
+      }
+      const passwordHash = hashPassword(crypto.randomBytes(32).toString('hex'));
+      const inserted = await this.pool.query(
+        `INSERT INTO accounts (username, username_key, password_hash, status, permanent, expires_at, note, created_at)
+         VALUES ($1, $2, $3, 'active', 0, $4, 'sso', $5) RETURNING id`,
+        [candidate, candidate.toLowerCase(), passwordHash, now() + OAUTH_TRIAL_DAYS * DAY_MS, now()],
+      );
+      const accountId = Number(inserted.rows[0].id);
+      const bound = await this.pool.query(
+        `INSERT INTO account_oauth (provider, subject, account_id, email, created_at)
+         VALUES ('sso', $1, $2, '', $3)
+         ON CONFLICT (provider, subject) DO NOTHING RETURNING account_id`,
+        [sub, accountId, now()],
+      );
+      if (!bound.rowCount) {
+        // 并发首次登录：另一请求已抢到该身份，回读并复用它的账号，避免重复建号。
+        await this.pool.query('DELETE FROM accounts WHERE id = $1', [accountId]);
+        rows = await this._q(
+          `SELECT a.* FROM account_oauth o JOIN accounts a ON a.id = o.account_id
+           WHERE o.provider = 'sso' AND o.subject = $1`,
+          [sub],
+        );
+        row = rows[0];
+        if (!row) throw new Error('统一账号绑定失败，请稍后重试');
+      } else {
+        row = (await this._q('SELECT * FROM accounts WHERE id = $1', [accountId]))[0];
+      }
+    }
+    if (row.status === 'disabled') {
+      const error = new Error('账号已停用');
+      error.code = 'SSO_DISABLED';
+      throw error;
+    }
+    if (!accountUsable(row)) {
+      const error = new Error('账号未激活或已过期，请使用激活码续期');
+      error.code = 'SSO_NOT_ACTIVATED';
+      throw error;
+    }
+    await this.pool.query('UPDATE accounts SET last_login_at=$1 WHERE id=$2', [now(), row.id]);
+    return { account: await this.getAccount(row.id), token: await this._issueToken(row.id, { ua, ip }) };
+  }
+
   // 第三方身份绑定：记录第三方身份与本站账号的对应关系，登录时按绑定直接登录，账号面板可解绑。
   async findOAuthAccount(provider, subject) {
     const prov = oauthProviderKey(provider);

@@ -161,6 +161,13 @@ const REQUIRE_CARD = ENV.REQUIRE_CARD !== '0';
 // 迁移兼容：旧 ?code= 卡密仍可临时访问；已被账号认领的卡密失效。存量客户端换完后设 LEGACY_CARD_AUTH=0 关闭。
 const LEGACY_CARD_AUTH = ENV.LEGACY_CARD_AUTH !== '0';
 const AUTH_COOKIE = 'qy_auth';
+// 统一账号 AICLAW ID（sso.aiclaw007.cn）：与 astra / mpay 等 aiclaw007.cn 子站共用父域 Cookie `aiclaw_sso`。
+// 配置 SSO_SECRET 后：没带 qy_auth 但带有效统一账号 Cookie 的请求，在 /api/auth/me 自动建号/登录并下发 qy_auth；
+// 退出登录时顺手清掉父域 Cookie（等同于全站退出）。
+const SSO_SECRET = String(ENV.SSO_SECRET || '').trim();
+const SSO_COOKIE = 'aiclaw_sso';
+const SSO_COOKIE_DOMAIN = 'aiclaw007.cn';
+const SSO_ENABLED = Boolean(SSO_SECRET);
 // 注册邮箱验证：默认开启。EMAIL_VERIFY=0 仅用于本地调试/应急，关闭后注册直接激活。
 const EMAIL_VERIFY = ENV.EMAIL_VERIFY !== '0';
 // Resend 邮件服务：Workers 不能直连 SMTP，走 Resend HTTP API。
@@ -2902,6 +2909,31 @@ function authCookie(req, value, maxAge) {
   return `${AUTH_COOKIE}=${value}; Path=/; HttpOnly; SameSite=Lax${secureCookie(req) ? '; Secure' : ''}; Max-Age=${maxAge}`;
 }
 
+// ---- 统一账号 AICLAW ID（sso.aiclaw007.cn）----
+// Cookie 值：base64url(payload) + "." + base64url(HMAC-SHA256(payload, SSO_SECRET))，payload = { uid, u, iat, exp }。
+// 子站本地验签即可识别登录态，不需要回源 SSO。
+function ssoClearCookie() {
+  return `${SSO_COOKIE}=; Domain=${SSO_COOKIE_DOMAIN}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+}
+
+function verifySsoCookie(req) {
+  if (!SSO_ENABLED) return null;
+  const cookies = parseCookies(req);
+  const raw = String(cookies[SSO_COOKIE] || '');
+  const idx = raw.lastIndexOf('.');
+  if (idx <= 0) return null;
+  const payload = raw.slice(0, idx);
+  const sig = raw.slice(idx + 1);
+  let expected = '';
+  try { expected = crypto.createHmac('sha256', SSO_SECRET).update(payload).digest('base64url'); } catch { return null; }
+  if (!safeEqual(sig, expected)) return null;
+  let data;
+  try { data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')); } catch { return null; }
+  if (!data || !data.uid || !data.u || !data.exp) return null;
+  if (Number(data.exp) * 1000 <= Date.now()) return null;
+  return data;
+}
+
 // ---- 第三方 OAuth 登录 ----
 function oauthProviders() {
   return {
@@ -3300,7 +3332,33 @@ async function handleAccountAuth(req, res, p, url) {
   try {
     if (p === '/api/auth/me' && method === 'GET') {
       const token = extractAuthToken(req, url);
-      const account = token ? await STORES.adminStore.sessionAccountFromToken(token) : null;
+      let account = token ? await STORES.adminStore.sessionAccountFromToken(token) : null;
+      let authToken = token;
+      // 统一账号 AICLAW ID 自动登录：本站没登录态但带着有效的父域 aiclaw_sso Cookie 时，
+      // 按 SSO uid 找到/创建本站账号并下发 qy_auth，实现「统一账号登录一次，各站自动识别」。
+      if (!account && SSO_ENABLED) {
+        const sso = verifySsoCookie(req);
+        if (sso) {
+          try {
+            const result = await STORES.adminStore.loginSsoAccount({ subject: String(sso.uid), username: String(sso.u || ''), ...meta });
+            account = result.account;
+            authToken = result.token;
+            res.setHeader('Set-Cookie', authCookie(req, result.token, AUTH_COOKIE_MAX_AGE));
+          } catch (error) {
+            const code = (error && error.code) || '';
+            if (code === 'SSO_DISABLED' || code === 'SSO_NOT_ACTIVATED') {
+              sendJson(res, 401, {
+                ok: false,
+                error: code === 'SSO_DISABLED' ? '账号已停用' : '统一账号对应的本站授权已过期，请使用激活码续期',
+                code: 'not_authorized',
+                status: 401,
+              });
+              return true;
+            }
+            console.warn('[quying] sso login failed:', String((error && error.message) || error));
+          }
+        }
+      }
       if (!account) {
         // 三态：没带 token 或 token 已失效 → 未登录；token 仍在但账号被停用/到期 → 未授权
         const known = token ? await STORES.adminStore.tokenStatus(token) : 'none';
@@ -3313,7 +3371,7 @@ async function handleAccountAuth(req, res, p, url) {
         return true;
       }
       const cards = await STORES.adminStore.accountCards(account.id);
-      sendJson(res, 200, { ok: true, account, cards, token });
+      sendJson(res, 200, { ok: true, account, cards, token: authToken });
       return true;
     }
     // 前台账号中心：修改自己账号下某张授权码的值（越权由 account_id 归属校验拦截）。
@@ -3334,7 +3392,8 @@ async function handleAccountAuth(req, res, p, url) {
     }
     if (p === '/api/auth/logout' && method === 'POST') {
       await STORES.adminStore.destroyAuthToken(extractAuthToken(req, url));
-      res.setHeader('Set-Cookie', authCookie(req, '', 0));
+      // 统一账号开启了 SSO 时，退出即全站退出：同时清掉父域 aiclaw_sso Cookie。
+      res.setHeader('Set-Cookie', SSO_ENABLED ? [authCookie(req, '', 0), ssoClearCookie()] : authCookie(req, '', 0));
       sendJson(res, 200, { ok: true });
       return true;
     }

@@ -802,6 +802,49 @@ export class AdminStore {
     return { account: this.getAccount(row.id), token: this._issueToken(row.id, { ua, ip }) };
   }
 
+  // 统一账号 AICLAW ID（sso.aiclaw007.cn）登录：按 SSO uid 绑定本站账号，首次登录自动建号。
+  // 建号规则：用户名优先用统一账号用户名，重名则追加 _sso 后缀；试用期与第三方登录一致（OAUTH_TRIAL_DAYS 天）。
+  // 老的本站账号不会被同名统一账号接管，必须走各自的绑定关系（account_oauth.provider = 'sso'）。
+  loginSsoAccount({ subject, username, ua, ip } = {}) {
+    const sub = str(subject, 128);
+    if (!sub) throw new Error('统一账号信息不完整');
+    let row = this.db.prepare(
+      `SELECT a.* FROM account_oauth o JOIN accounts a ON a.id = o.account_id
+       WHERE o.provider = 'sso' AND o.subject = ?`,
+    ).get(sub);
+    if (!row) {
+      const base = str(username, 32).toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 14) || 'sso_user';
+      const seed = base.length >= 3 ? base : 'sso_user';
+      let candidate = seed;
+      let suffix = 0;
+      while (this.db.prepare('SELECT 1 AS x FROM accounts WHERE username_key = ?').get(candidate.toLowerCase())) {
+        suffix += 1;
+        candidate = `${seed.slice(0, 12)}_sso${suffix}`;
+      }
+      const passwordHash = hashPassword(crypto.randomBytes(32).toString('hex'));
+      const info = this.db.prepare(`INSERT INTO accounts
+        (username, username_key, password_hash, status, permanent, expires_at, note, created_at)
+        VALUES (?, ?, ?, 'active', 0, ?, ?, ?)`)
+        .run(candidate, candidate.toLowerCase(), passwordHash, now() + OAUTH_TRIAL_DAYS * DAY_MS, 'sso', now());
+      const accountId = Number(info.lastInsertRowid);
+      this.db.prepare(`INSERT OR IGNORE INTO account_oauth (provider, subject, account_id, email, created_at)
+        VALUES ('sso', ?, ?, '', ?)`).run(sub, accountId, now());
+      row = this.db.prepare('SELECT * FROM accounts WHERE id = ?').get(accountId);
+    }
+    if (row.status === 'disabled') {
+      const error = new Error('账号已停用');
+      error.code = 'SSO_DISABLED';
+      throw error;
+    }
+    if (!accountUsable(row)) {
+      const error = new Error('账号未激活或已过期，请使用激活码续期');
+      error.code = 'SSO_NOT_ACTIVATED';
+      throw error;
+    }
+    this.db.prepare('UPDATE accounts SET last_login_at=? WHERE id=?').run(now(), row.id);
+    return { account: this.getAccount(row.id), token: this._issueToken(row.id, { ua, ip }) };
+  }
+
   // 第三方身份绑定：记录第三方身份与本站账号的对应关系，登录时按绑定直接登录，账号面板可解绑。
   findOAuthAccount(provider, subject) {
     const prov = oauthProviderKey(provider);

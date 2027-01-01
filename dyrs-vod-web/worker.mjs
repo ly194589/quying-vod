@@ -88,12 +88,25 @@ function makeResponse(req) {
   const res = {
     req,
     statusCode: 200,
-    setHeader(name, value) { state.headers.set(name, String(value)); },
+    setHeader(name, value) {
+      // Set-Cookie 可能一次下发多条（如退出登录同时清本站与父域 Cookie），必须 append 而不是覆盖。
+      if (String(name).toLowerCase() === 'set-cookie') {
+        state.headers.delete('Set-Cookie');
+        for (const item of Array.isArray(value) ? value : [value]) state.headers.append('Set-Cookie', String(item));
+        return;
+      }
+      state.headers.set(name, String(value));
+    },
     getHeader(name) { return state.headers.get(name); },
     writeHead(status, headers) {
       state.status = status;
       res.statusCode = status;
       for (const [key, value] of Object.entries(headers || {})) {
+        if (String(key).toLowerCase() === 'set-cookie') {
+          state.headers.delete('Set-Cookie');
+          for (const item of Array.isArray(value) ? value : [value]) state.headers.append('Set-Cookie', String(item));
+          continue;
+        }
         for (const item of Array.isArray(value) ? value : [value]) state.headers.set(key, String(item));
       }
     },
