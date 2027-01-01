@@ -4313,7 +4313,7 @@ async function handleRequest(req, res) {
   // ---- 支付接口：创建订单、回调通知、查询状态 ----
   // 对接 mpay v1.3.0：商户接口使用 HMAC-SHA256 请求头签名，回调为 POST JSON + HMAC。
 
-  const payBase = String(ENV.PAY_BASE || 'https://mpay.loyin.de5.net').replace(/\/+$/, '');
+  const payBase = String(ENV.PAY_BASE || 'https://mpay.aiclaw007.cn').replace(/\/+$/, '');
   const payMerchantKey = String(ENV.PAY_KEY || '');
   const payMerchantSecret = String(ENV.PAY_SECRET || '');
   const mpayRfc3986 = (s) => encodeURIComponent(String(s)).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
