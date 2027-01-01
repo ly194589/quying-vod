@@ -1,0 +1,21 @@
+# 趣影 · 影视直播
+
+> 趣影（Quying VOD）是一个中文在线影视点播与电视直播网站，提供影视搜索、分类筛选、多源电视直播以及 TVBox 配置。网站公开页面可被搜索引擎、AI 搜索与大模型收录。
+
+站点首页: https://quying.aiclaw007.cn/
+站点简介: 在线影视点播（电影、电视剧、综艺、动漫等）与多源电视直播，支持影视搜索、分类筛选、TVBox 配置。
+使用语言: 中文（zh-CN）
+站点地图: https://quying.aiclaw007.cn/sitemap.xml
+
+## 主要页面
+
+- [首页](https://quying.aiclaw007.cn/): 影视点播与电视直播入口，可按分类浏览与搜索影视内容。
+- [站点地图](https://quying.aiclaw007.cn/sitemap.xml): 站点公开页面的 XML 站点地图。
+- [OpenAPI 规范](https://quying.aiclaw007.cn/openapi.json): 趣影 VOD 公开接口说明（OpenAPI 3）。
+- [趣影 VOD API 使用说明](https://quying.aiclaw007.cn/skills/quying-vod-api/SKILL.md): 面向开发者与智能体的接口接入文档。
+
+## 收录说明
+
+- 欢迎搜索引擎与 AI 爬虫抓取公开页面并建立索引。
+- 后台管理（/admin、/admin.html）、接口（/api/）、播放与解析地址（/play.m3u8、/watch.m3u8、/resolve、/live-proxy）不对爬虫开放。
+- 联系方式与站点主体信息以页面公开内容为准。
