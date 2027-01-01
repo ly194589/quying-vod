@@ -63,8 +63,8 @@
 
   // APK 上传后填入公网下载地址，对应卡片会自动开放下载。
   const APP_DOWNLOADS = {
-    android: '/downloads/quyingphone-1.18.2.apk',
-    tv: '/downloads/quyingtv-1.18.2.apk',
+    android: '/downloads/quyingphone-1.19.0.apk',
+    tv: '/downloads/quyingtv-1.19.0.apk',
   };
 
   // 可通过 ?view= 直达并在刷新后恢复的页面；搜索页是临时视图，不写入地址栏。
@@ -1360,49 +1360,6 @@
     return el('label', { class: 'auth-field' }, [el('span', {}, label), input]);
   }
 
-  // 账号面板里的「第三方账号绑定」区块：列出已绑定身份，可解绑。
-  function oauthBindingsBlock() {
-    const wrap = el('div', { class: 'acct-block' });
-    wrap.appendChild(el('h4', { class: 'acct-block-title' }, '第三方账号绑定'));
-    const list = el('div', { class: 'acct-bind-list' });
-    const err = el('p', { class: 'auth-error' });
-    const render = (bindings) => {
-      clear(list);
-      for (const item of bindings) {
-        if (item.provider === 'google' || item.provider === 'github') {
-          list.appendChild(el('div', { class: 'acct-bind-row bound' }, [
-            el('span', { class: 'acct-bind-main' }, [
-              el('span', { class: `oauth-mark ${item.provider}` }, item.provider === 'google' ? 'G' : 'GH'),
-              el('span', { class: 'acct-bind-name' }, item.provider === 'google' ? 'Google' : 'GitHub'),
-            ]),
-            el('span', { class: 'acct-bind-state on' }, '已绑定'),
-            el('button', {
-              class: 'btn small ghost',
-              type: 'button',
-              onclick: async () => {
-                err.textContent = '';
-                try {
-                  await api('/api/auth/oauth/unbind', { method: 'POST', body: { provider: item.provider, subject: item.subject } });
-                  flash('已解绑');
-                  openAccountModal();
-                } catch (error) { err.textContent = error.message; }
-              },
-            }, '解绑'),
-          ]));
-        }
-      }
-      if (!list.childNodes.length) list.appendChild(el('p', { class: 'acct-empty-desc' }, '暂无可绑定的登录方式'));
-    };
-    wrap.appendChild(list);
-    wrap.appendChild(el('p', { class: 'auth-hint' }, '首次用第三方账号登录会自动创建本站账号（体验 7 天）并绑定；解绑后该第三方账号下次登录会新建一个账号。'));
-    wrap.appendChild(err);
-    fetch('/api/auth/oauth/bindings', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => render((data && data.bindings) || []))
-      .catch(() => render([]));
-    return wrap;
-  }
-
   function openAuthModal(mode = 'login', notice = '') {
     modal.classList.remove('hidden');
     let tab = mode === 'register' ? 'register' : 'login';
@@ -1427,7 +1384,7 @@
           el('span', { class: 'auth-logo' }, [el('img', { src: '/logo.png', alt: '' })]),
           el('div', { class: 'auth-brand-text' }, [
             el('h3', { class: 'auth-title' }, '需要授权，未授权不可用'),
-            el('p', { class: 'auth-sub' }, tab === 'login' ? '请登录授权账号，解锁完整片库与直播' : '注册账号并验证邮箱，激活码登录后在个人中心填写'),
+            el('p', { class: 'auth-sub' }, tab === 'login' ? '请登录授权账号，解锁完整片库与直播' : '注册并验证邮箱，即享 7 天免费体验；续期激活码在个人中心填写'),
           ]),
         ]),
         tabs,
@@ -1464,7 +1421,7 @@
         email = el('input', { type: 'email', autocomplete: 'email', placeholder: '用于接收验证邮件', maxlength: '120' });
         emailCode = el('input', { placeholder: '6 位邮箱验证码', maxlength: '6', inputmode: 'numeric', autocomplete: 'one-time-code' });
         sendBtn = el('button', { class: 'btn small ghost', type: 'button' }, '获取验证码');
-        codeHint = el('p', { class: 'auth-hint' }, '请先填写邮箱并获取 6 位验证码，验证完成后即可登录；激活码在登录后的个人中心填写。');
+        codeHint = el('p', { class: 'auth-hint' }, '请先填写邮箱并获取 6 位验证码，验证完成后自动开通 7 天免费体验；续期激活码在个人中心填写。');
         children.push(
           authField('确认密码', confirm),
           authField('邮箱', email),
@@ -1579,7 +1536,7 @@
             if (!/^\d{6}$/.test(codeValue)) throw new Error('请输入 6 位邮箱验证码');
             data = await api('/api/auth/verify-email', { method: 'POST', body: { email: pendingEmail, code: codeValue } });
             clearInterval(cooldownTimer);
-            finishLogin(data, '邮箱验证成功，已登录');
+            finishLogin(data, '邮箱验证成功，已开通 7 天免费体验');
             return;
           } else {
             data = await api('/api/auth/login', {
@@ -1759,8 +1716,6 @@ function accountCenterCards() {
         el('h4', { class: 'acct-block-title' }, '我的授权码'),
         accountCenterCards(),
       ]),
-      // 第三方账号绑定：绑定后可一键登录
-      oauthBindingsBlock(),
       // 已激活账号的续期入口
       activated ? renewBlock : null,
       el('div', { class: 'acct-foot' }, [

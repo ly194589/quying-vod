@@ -119,14 +119,14 @@ const PUBLIC_URL = (ENV.PUBLIC_URL || '').replace(/\/+$/, '');
 const APP_RELEASES = (() => {
   const fallback = {
     phone: {
-      versionCode: 11802, versionName: '1.18.2', file: 'quyingphone-1.18.2.apk',
-      size: 1921356, force: false,
-      notes: '· 新增 DLNA 投屏：点播/直播可一键投到电视大屏\n· 多集自动连播更稳；搜索/切换分类不再空白\n· 清理缓存不再误删海报与播放缓存；返回键先回首页\n· 直播无声、线路失效自动修复换线',
+      versionCode: 11803, versionName: '1.19.0', file: 'quyingphone-1.19.0.apk',
+      size: 4969168, force: false,
+      notes: '· 服务域名切换为 quying.aiclaw007.cn\n· 新增 FFmpeg 音频软解，AC3/DTS 等音频不再无声\n· 直播线路测速自动选线，失效自动换线\n· 点播下集预热，多集连播更顺畅',
     },
     tv: {
-      versionCode: 11802, versionName: '1.18.2', file: 'quyingtv-1.18.2.apk',
-      size: 1933567, force: false,
-      notes: '· 新增 DLNA 投屏：点播/直播可一键投到电视大屏\n· 多集自动连播更稳；弱网切换分类不再空白\n· 清理缓存不再误删海报与播放缓存；遥控返回键先回直播首页\n· 直播无声、线路失效自动修复换线，新增加载横幅',
+      versionCode: 11803, versionName: '1.19.0', file: 'quyingtv-1.19.0.apk',
+      size: 4981405, force: false,
+      notes: '· 服务域名切换为 quying.aiclaw007.cn\n· 新增 FFmpeg 音频软解，AC3/DTS 等音频不再无声\n· 直播线路测速自动选线，失效自动换线\n· 点播下集预热，多集连播更顺畅',
     },
   };
   const raw = String(ENV.APP_RELEASES || '').trim();
@@ -4621,7 +4621,7 @@ async function handleRequest(req, res) {
 
 ## 注册方式
 
-本站注册无需激活码：注册并验证邮箱后即可登录，但需在个人中心填写管理员发放的激活码后才能访问受保护接口。
+本站注册无需激活码：注册并验证邮箱后即可登录，并自动开通 7 天免费体验，可直接访问受保护接口；体验到期后需在个人中心填写管理员发放的激活码续期。
 
 1. 注册账号：\`POST /api/auth/register\`
    \`\`\`json
@@ -4629,7 +4629,7 @@ async function handleRequest(req, res) {
    \`\`\`
 2. 验证邮箱：邮件会收到 6 位验证码，调用 \`POST /api/auth/verify-email\` 提交 \`{"email":"agent@example.com","code":"123456"}\`，或直接访问邮件中的验证链接。
 3. 获取令牌：\`POST /api/auth/token\`，\`Content-Type: application/x-www-form-urlencoded\`，请求体 \`grant_type=password&username=agent-01&password=********\`，响应中的 \`access_token\` 即 Bearer token。
-4. 激活账号：登录后调用 \`POST /api/auth/renew\`（携带 Bearer token，请求体 \`{"code":"XXXX-XXXX-XXXX-XXXX"}\`）；激活码由站点管理员发放。未激活账号只能访问账号中心的个人信息与激活接口。
+4. 激活/续期：7 天免费体验到期后，登录并调用 \`POST /api/auth/renew\`（携带 Bearer token，请求体 \`{"code":"XXXX-XXXX-XXXX-XXXX"}\`）填写激活码续期；激活码由站点管理员发放。未激活或已过期账号只能访问账号中心的个人信息与续期接口。
 5. 调用接口：请求头 \`Authorization: Bearer <access_token>\`，也支持 \`?token=\` 与 \`X-Auth-Token\`。
 
 ## 发现文档

@@ -60,17 +60,15 @@ test('Postgres 存储与 SQLite 白名单同步实现绑定方法', () => {
   assert.match(dbLayer, /'findOAuthAccount', 'bindOAuthAccount', 'listOAuthBindings', 'unbindOAuthAccount'/);
 });
 
-test('前端只渲染 Google / GitHub 登录与账号绑定面板', () => {
+test('前端只保留 Google / GitHub 登录入口，个人中心不再展示第三方绑定面板', () => {
   assert.match(app, /oauthConfig = \{ google: false, github: false \}/);
   assert.match(app, /\/api\/auth\/oauth\/google\/start/);
   assert.match(app, /\/api\/auth\/oauth\/github\/start/);
-  assert.match(app, /\/api\/auth\/oauth\/bindings/);
-  assert.match(app, /\/api\/auth\/oauth\/unbind/);
-  assert.match(app, /oauthBindingsBlock\(\)/);
+  assert.doesNotMatch(app, /oauthBindingsBlock|\/api\/auth\/oauth\/bindings|\/api\/auth\/oauth\/unbind|acct-bind-list/);
   assert.match(app, /oauthConfig\.google \|\| oauthConfig\.github/);
   assert.match(styles, /\.oauth-mark\.google/);
   assert.match(styles, /\.oauth-mark\.github/);
-  assert.match(styles, /\.acct-bind-row/);
+  assert.doesNotMatch(styles, /\.acct-bind-row/);
 });
 
 test('存储层绑定/冲突/解绑全链路（SQLite 实测）', async () => {
@@ -140,6 +138,6 @@ test('存储层绑定/冲突/解绑全链路（SQLite 实测）', async () => {
 });
 
 test('静态资源版本串随前端改动更新', () => {
-  assert.match(index, /app\.js\?v=20270101b/);
-  assert.match(index, /styles\.css\?v=20270101b/);
+  assert.match(index, /app\.js\?v=20270101c/);
+  assert.match(index, /styles\.css\?v=20270101c/);
 });

@@ -53,6 +53,8 @@ function randomCode(prefix = 'QY') {
 const DAY_MS = 86400000;
 // 第三方账号首次登录自动建号时的体验时长。
 const OAUTH_TRIAL_DAYS = 7;
+// 邮箱注册并通过验证后赠送的免费体验时长。
+const REGISTER_TRIAL_DAYS = 7;
 function cardExpiry(row) {
   // days === 0 表示永久，不计算到期时间；未核销也返回 null
   if (!row || !row.used_at) return null;
@@ -327,6 +329,9 @@ export class AdminStore {
       if (!accountColumns.includes(name)) this.db.exec(`ALTER TABLE accounts ADD COLUMN ${name} ${type}`);
     }
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_email ON accounts (email_key) WHERE email_key IS NOT NULL');
+    // 补发历史注册账号的 7 天免费体验：已激活但从未设置到期时间的邮箱注册账号，按注册时间起算。
+    this.db.exec(`UPDATE accounts SET expires_at = created_at + ${REGISTER_TRIAL_DAYS * DAY_MS}
+      WHERE status='active' AND permanent=0 AND expires_at IS NULL AND email_verified=1`);
 
     const insertSetting = this.db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
     for (const [key, value] of Object.entries(DEFAULT_SETTINGS)) insertSetting.run(key, value);
@@ -874,8 +879,11 @@ export class AdminStore {
   }
 
   _activateEmail(row) {
+    // 邮箱验证通过即赠送 7 天免费体验；若注册时已用激活码/卡密开通，则保留原到期时间。
     this.db.prepare(`UPDATE accounts SET status='active', email_verified=1, email_token=NULL,
-      email_code=NULL, email_expires=NULL, email_attempts=0 WHERE id=?`).run(Number(row.id));
+      email_code=NULL, email_expires=NULL, email_attempts=0,
+      expires_at = CASE WHEN permanent=0 AND expires_at IS NULL THEN ? ELSE expires_at END
+      WHERE id=?`).run(now() + REGISTER_TRIAL_DAYS * DAY_MS, Number(row.id));
     return this.getAccount(row.id);
   }
 

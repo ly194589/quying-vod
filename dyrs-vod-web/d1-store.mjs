@@ -15,6 +15,8 @@ const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 const AUTH_TOKEN_TTL_MS = Math.max(1, Number(globalThis.process?.env?.AUTH_TOKEN_TTL_DAYS) || 180) * DAY_MS;
 const OAUTH_TRIAL_DAYS = 7;
+// 邮箱注册并通过验证后赠送的免费体验时长。
+const REGISTER_TRIAL_DAYS = 7;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 const DEFAULT_SETTINGS = {
@@ -781,6 +783,11 @@ class D1AdminStore {
     }
     alters.push({ sql: 'CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_email ON accounts (email_key) WHERE email_key IS NOT NULL' });
     try { await this.db.batch(alters); } catch { /* 补列失败不阻塞启动，读路径会给出具体错误 */ }
+    // 补发历史注册账号的 7 天免费体验：已激活但从未设置到期时间的邮箱注册账号，按注册时间起算。
+    await this.db.run(
+      "UPDATE accounts SET expires_at = created_at + ? WHERE status='active' AND permanent=0 AND expires_at IS NULL AND email_verified=1",
+      [REGISTER_TRIAL_DAYS * DAY_MS],
+    );
 
     const settings = await this.db.all('SELECT key, value FROM settings');
     const existingKeys = new Set(settings.map((row) => row.key));
@@ -1344,10 +1351,13 @@ class D1AdminStore {
   }
 
   async _activateEmail(row) {
+    // 邮箱验证通过即赠送 7 天免费体验；若注册时已用激活码/卡密开通，则保留原到期时间。
     await this.db.run(
       `UPDATE accounts SET status='active', email_verified=1, email_token=NULL,
-       email_code=NULL, email_expires=NULL, email_attempts=0 WHERE id=?`,
-      [Number(row.id)],
+       email_code=NULL, email_expires=NULL, email_attempts=0,
+       expires_at = CASE WHEN permanent=0 AND expires_at IS NULL THEN ? ELSE expires_at END
+       WHERE id=?`,
+      [now() + REGISTER_TRIAL_DAYS * DAY_MS, Number(row.id)],
     );
     return await this.getAccount(row.id);
   }
