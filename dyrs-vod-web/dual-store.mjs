@@ -409,6 +409,7 @@ export async function createDualStores(env, { initialPassword } = {}) {
       return secondary;
     } catch (error) {
       secondaryError = String((error && error.message) || error);
+      console.warn('[quying] PostgreSQL fallback init failed:', secondaryError);
       return null;
     }
   };
@@ -416,7 +417,7 @@ export async function createDualStores(env, { initialPassword } = {}) {
   // D1 初始化失败时必须以 PostgreSQL 可用为前提，避免返回一个空壳 store 让账号接口全 503。
   if (!primary) {
     const sec = await getSecondary();
-    if (!sec) throw new Error(`D1 与 PostgreSQL 均不可用：${primaryError || secondaryError}`);
+    if (!sec) throw new Error(`D1 与 PostgreSQL 均不可用：${primaryError || 'D1 初始化失败'}；PG: ${secondaryError || '未知错误'}`);
   }
 
   // 后台镜像：同一请求内多次写入合并成一批；不阻塞响应，由 waitUntil 延后执行。
