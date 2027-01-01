@@ -1138,9 +1138,9 @@
     return task;
   }
 
-  // 桌面端首片分片预取：打开详情后，等首集清单到手再后台预取第一段分片（常见约 1MB，
-  // 用浏览器 HTTP 缓存存住，点击播放后 HLS 可直接命中缓存）。只在桌面端、非省流量模式、
-  // 非 2G 网络下启用，且每个页面会话最多 3 次，避免移动端额外消耗流量。
+  // 首片分片预取：打开详情后，等首集清单到手再后台预取第一段分片（常见约 1MB，
+  // 用浏览器 HTTP 缓存存住，点击播放后 HLS 可直接命中缓存）。桌面端和移动端都启用；
+  // 检测到省流量模式或 2G 网络时跳过，且每个页面会话最多 3 次，避免过度消耗流量。
   const segmentPrefetchSeen = new Map();
   let segmentPrefetchCount = 0;
   const SEGMENT_PREFETCH_MAX = 3;
@@ -1148,7 +1148,6 @@
     try {
       const conn = typeof navigator !== 'undefined' ? navigator.connection : null;
       if (conn && (conn.saveData || /(^|-)2g$/i.test(String(conn.effectiveType || '')))) return false;
-      if (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return false;
       return true;
     } catch { return false; }
   }
@@ -1186,7 +1185,7 @@
     modalCard.appendChild(spinner());
     // 与详情请求并行预取首集清单：详情返回即可播放，移动端点击也能省掉串行等待。
     prefetchPlayback(vodId);
-    // 桌面端在详情打开后继续预取首段分片（内部会等清单到手并做端侧/流量限制）。
+    // 详情打开后继续预取首段分片（内部会等清单到手并做省流量/2G 端侧限制）。
     prefetchFirstSegment(vodId);
     try {
       const data = await api(`/api/vod/detail?ids=${encodeURIComponent(vodId)}`);
