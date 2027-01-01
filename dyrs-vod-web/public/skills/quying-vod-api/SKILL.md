@@ -1,6 +1,6 @@
 ---
 name: quying-vod-api
-description: 查询趣影（quying.de5.net）的影视目录、搜索、详情、TVBox 配置与直播清单接口。
+description: 查询趣影（quying.aiclaw007.cn）的影视目录、搜索、详情、TVBox 配置与直播清单接口。
 ---
 
 # 趣影 VOD API

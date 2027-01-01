@@ -50,4 +50,4 @@ User-agent: Amazonbot
 Disallow: /
 Content-Signal: ai-train=no, search=yes, ai-input=no
 
-Sitemap: https://quying.de5.net/sitemap.xml
+Sitemap: https://quying.aiclaw007.cn/sitemap.xml

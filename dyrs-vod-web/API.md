@@ -1,6 +1,6 @@
 # 趣影片库 API 文档
 
-Base URL：`https://quying.de5.net`
+Base URL：`https://quying.aiclaw007.cn`
 
 面向第三方客户端 / 播放器的公开接口。所有接口均 GET、返回 JSON（播放与清单类除外），支持跨域。
 

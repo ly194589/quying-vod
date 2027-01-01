@@ -25,17 +25,17 @@ const HOME_MARKDOWN = `# 趣影
 趣影是影视聚合与直播服务，把公开采集接口适配为 TVBox / MacCMS 兼容的 JSON 片库与 M3U 直播清单。本站不存储影片文件，播放时返回上游直链。
 
 ## 主要入口
-- 首页：https://quying.de5.net/
-- 健康检查：https://quying.de5.net/api/health
-- 影片列表：https://quying.de5.net/api/vod/list?pg=1
-- 搜索：https://quying.de5.net/api/vod/search?wd=关键词
-- 影片详情：https://quying.de5.net/api/vod/detail?ids=cz-123
-- 直播清单：https://quying.de5.net/live.m3u
+- 首页：https://quying.aiclaw007.cn/
+- 健康检查：https://quying.aiclaw007.cn/api/health
+- 影片列表：https://quying.aiclaw007.cn/api/vod/list?pg=1
+- 搜索：https://quying.aiclaw007.cn/api/vod/search?wd=关键词
+- 影片详情：https://quying.aiclaw007.cn/api/vod/detail?ids=cz-123
+- 直播清单：https://quying.aiclaw007.cn/live.m3u
 
 ## 说明
 - 片库、详情与播放解析需要账号令牌（?token=、X-Auth-Token 或 Authorization: Bearer）。
-- 站点地图：https://quying.de5.net/sitemap.xml
-- 接口目录：https://quying.de5.net/.well-known/api-catalog
+- 站点地图：https://quying.aiclaw007.cn/sitemap.xml
+- 接口目录：https://quying.aiclaw007.cn/.well-known/api-catalog
 `;
 
 
