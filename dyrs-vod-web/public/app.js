@@ -1292,23 +1292,28 @@
       vodPlayer = { hls: null, video, token: Date.now() };
       const token = vodPlayer.token;
       try {
-        // Safari / iOS 原生支持 HLS，直接交给浏览器播，兼容性最好。
-        if (video.canPlayType('application/vnd.apple.mpegurl')) {
-          video.src = url;
-          video.addEventListener('loadedmetadata', () => {
-            if (!vodPlayer || vodPlayer.token !== token) return;
-            status.textContent = '';
-            video.play().catch(() => { status.textContent = '点击画面开始播放'; });
-          }, { once: true });
-          video.addEventListener('error', () => {
-            if (!vodPlayer || vodPlayer.token !== token) return;
-            status.textContent = '片源暂时不可用，请稍后重试';
-          }, { once: true });
-          return;
-        }
+        // 优先用 hls.js（MSE）：部分 Chromium/Edge 的 canPlayType('application/vnd.apple.mpegurl')
+        // 会返回 "maybe"，但实际 <video src=m3u8> 并不能播，会报 MEDIA_ERR_SRC_NOT_SUPPORTED。
+        // 只有 hls.js 确实不支持（如 iOS Safari）时才退回浏览器原生 HLS。
         const Hls = await ensureHls();
         if (!vodPlayer || vodPlayer.token !== token) return;
-        if (!Hls.isSupported()) { status.textContent = '当前浏览器不支持 HLS 播放'; return; }
+        if (!Hls.isSupported()) {
+          if (video.canPlayType('application/vnd.apple.mpegurl')) {
+            video.src = url;
+            video.addEventListener('loadedmetadata', () => {
+              if (!vodPlayer || vodPlayer.token !== token) return;
+              status.textContent = '';
+              video.play().catch(() => { status.textContent = '点击画面开始播放'; });
+            }, { once: true });
+            video.addEventListener('error', () => {
+              if (!vodPlayer || vodPlayer.token !== token) return;
+              status.textContent = '片源暂时不可用，请稍后重试';
+            }, { once: true });
+            return;
+          }
+          status.textContent = '当前浏览器不支持 HLS 播放';
+          return;
+        }
         const hls = new window.Hls({
           manifestLoadingTimeOut: 45000,
           levelLoadingTimeOut: 20000,
