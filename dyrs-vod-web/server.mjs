@@ -4336,7 +4336,9 @@ async function handleRequest(req, res) {
   if (p === '/api/pay/create') {
     if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'method not allowed' }); return; }
     const token = extractAuthToken(req, url);
-    const account = token ? await STORES.adminStore.accountFromToken(token) : null;
+    // 下单只要求登录会话有效：体验到期/未激活账号也需要能购买套餐后自动续期，
+    // 不能再用要求账号可用的 accountFromToken，否则会误报「请先登录」。
+    const account = token ? await STORES.adminStore.sessionAccountFromToken(token) : null;
     if (!account) { sendJson(res, 401, { ok: false, error: '请先登录' }); return; }
     const tw = throttleWait(req, 'paycreate', 20);
     if (tw) { tooManyAttempts(res, tw); return; }
@@ -4465,7 +4467,8 @@ async function handleRequest(req, res) {
     const latest = String(url.searchParams.get('latest') || '') === '1';
     if (!orderId && !payId && !latest) { sendJson(res, 400, { ok: false, error: 'orderId, payId 或 latest=1 需提供其一' }); return; }
     const token = extractAuthToken(req, url);
-    const account = token ? await STORES.adminStore.accountFromToken(token) : null;
+    // 与下单一致：只校验登录会话，过期账号也能查看自己刚支付订单的状态。
+    const account = token ? await STORES.adminStore.sessionAccountFromToken(token) : null;
     if (!account) { sendJson(res, 401, { ok: false, error: '请先登录' }); return; }
     let order = null;
     if (orderId) order = await STORES.adminStore.getPayOrderByOrderId(orderId);

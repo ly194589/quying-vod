@@ -684,8 +684,8 @@ export class AdminStore {
       const info = this.db.prepare(`INSERT INTO accounts
         (username, username_key, password_hash, status, permanent, expires_at, note, created_at,
          email, email_key, email_verified, email_token, email_code, email_expires, email_attempts, email_sent_at)
-        VALUES (?, ?, ?, ?, 0, NULL, '', ?, ?, ?, ?, ?, NULL, ?, 0, ?)`)
-        .run(name, key, hashPassword(password), status, nowMs,
+        VALUES (?, ?, ?, ?, 0, ?, '', ?, ?, ?, ?, ?, NULL, ?, 0, ?)`)
+        .run(name, key, hashPassword(password), status, nowMs + REGISTER_TRIAL_DAYS * DAY_MS, nowMs,
           emailValue || null, emailValue || null, requireEmail ? 0 : 1,
           secrets ? secrets.tokenHash : null,
           secrets ? nowMs + verifyTtlMs : null,

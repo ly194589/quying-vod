@@ -1143,8 +1143,8 @@ export class PgAdminStore {
       const inserted = await client.query(
         `INSERT INTO accounts (username, username_key, password_hash, status, permanent, expires_at, note, created_at,
            email, email_key, email_verified, email_token, email_code, email_expires, email_attempts, email_sent_at)
-         VALUES ($1, $2, $3, $4, 0, NULL, '', $5, $6, $7, $8, $9, NULL, $10, 0, $11) RETURNING id`,
-        [name, key, hashPassword(password), status, nowMs,
+         VALUES ($1, $2, $3, $4, 0, $5, '', $6, $7, $8, $9, $10, NULL, $11, 0, $12) RETURNING id`,
+        [name, key, hashPassword(password), status, nowMs + REGISTER_TRIAL_DAYS * DAY_MS, nowMs,
           emailValue || null, emailValue || null, requireEmail ? 0 : 1,
           secrets ? secrets.tokenHash : null, expiresAt, requireEmail ? nowMs : null],
       );
