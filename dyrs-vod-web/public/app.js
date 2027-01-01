@@ -1310,10 +1310,10 @@
         if (!vodPlayer || vodPlayer.token !== token) return;
         if (!Hls.isSupported()) { status.textContent = '当前浏览器不支持 HLS 播放'; return; }
         const hls = new window.Hls({
-          manifestLoadingTimeOut: 30000,
+          manifestLoadingTimeOut: 45000,
           levelLoadingTimeOut: 20000,
-          fragLoadingTimeOut: 30000,
-          manifestLoadingMaxRetry: 3,
+          fragLoadingTimeOut: 60000,
+          manifestLoadingMaxRetry: 4,
           levelLoadingMaxRetry: 3,
           fragLoadingMaxRetry: 4,
           maxBufferLength: 60,

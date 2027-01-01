@@ -170,14 +170,15 @@ test('海报回源放宽超时并在失败时回退浏览器直取', () => {
   assert.doesNotMatch(serverSrc, /img-debug/);
 });
 
-test('点播分片 302 到上游 CDN 直连：不再由 Worker 中转分片', async () => {
-  // 分片经 Worker 中转在线上实测 20–40 秒，超过 hls.js 分片超时；改为 302 让播放器直连 CDN。
+test('点播分片经本站代理补 Referer 后返回分片', async () => {
+  // 本地测试主机不在直连白名单内，清单改写为 /vod-seg，由本站带同域 Referer 回源。
   const res = await request(port, '/watch.m3u8?id=cz-100&p=0');
   assert.equal(res.status, 200);
   assert.match(res.body, /#EXTM3U/);
   const seg = res.body.split('\n').find((line) => line.includes('/vod-seg'));
   assert.ok(seg, '清单里应有改写后的分片链接');
   const segRes = await request(port, seg.replace(/^https?:\/\/[^/]+/, ''));
-  assert.equal(segRes.status, 302);
-  assert.match(String(segRes.headers.location || ''), /^http:\/\/127\.0\.0\.1:\d+\/media\//);
+  assert.equal(segRes.status, 200);
+  assert.equal(segRes.headers['content-type'], 'video/mp2t');
+  assert.ok(segRes.body.length > 0);
 });

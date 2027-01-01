@@ -839,6 +839,16 @@ function vodUrlAllowed(raw) {
   return !isPrivateHost(parsed.hostname);
 }
 
+// 可直接由浏览器跨域取流的分片 CDN（返回 Access-Control-Allow-Origin: * 且不校验本站 Referer）。
+// 这类分片直接写上游地址或 302 直连，省掉 Worker 中转；其余（如 play.dyttzyv.com 校验同域 Referer）继续走本站代理。
+function vodSegDirectAllowed(raw) {
+  let host = '';
+  try { host = new URL(raw).hostname.toLowerCase(); } catch { return false; }
+  return /(^|\.)dibgrt\.com$/.test(host)
+    || /(^|\.)zhuihuidian\.icu$/.test(host)
+    || host === 'v.fengbao14.com';
+}
+
 // 把上游清单改写成「本站签名链接」：
 // 主清单里的变体地址 → /vod-pl；媒体清单里的分片 → /vod-seg；
 // #EXT-X-KEY / #EXT-X-MAP 的 URI → /vod-key；#EXT-X-MEDIA / I-FRAME 的 URI → /vod-pl。
@@ -860,7 +870,11 @@ function rewriteVodPlaylist(text, base, secret, manifestUrl) {
         return `URI="${link(kind, target)}"`;
       });
     }
-    return link(isMaster ? 'vod-pl' : 'vod-seg', absolute(trimmed));
+    const target = absolute(trimmed);
+    // 媒体清单里对跨域友好的 CDN 分片直接写上游直链（浏览器直连，少一次 302 往返）；
+    // 需要校验 Referer 的 CDN 继续改写成 /vod-seg 由本站代理补 Referer。
+    if (!isMaster && vodSegDirectAllowed(target)) return target;
+    return link(isMaster ? 'vod-pl' : 'vod-seg', target);
   }).join('\n');
 }
 
@@ -868,10 +882,7 @@ function rewriteVodPlaylist(text, base, secret, manifestUrl) {
 // 不再重复等待「实时采集详情 + 回源上游清单」两段串行耗时。令牌为本站加密地址，不含用户凭证。
 const VOD_PLAYLIST_CACHE = new Map();
 const VOD_PLAYLIST_TTL = 2 * 60 * 1000;
-async function fetchVodPlaylist(target, base, secret) {
-  const cacheKey = `${base}|${target}`;
-  const cached = VOD_PLAYLIST_CACHE.get(cacheKey);
-  if (cached && Date.now() - cached.ts < VOD_PLAYLIST_TTL) return cached.text;
+async function fetchVodPlaylistBody(target) {
   const attempt = () => httpGetText(target, {
     headers: { ...vodUpstreamHeaders(target), Accept: 'application/vnd.apple.mpegurl,application/x-mpegURL,*/*', 'Accept-Encoding': 'identity' },
     timeout: UPSTREAM_TIMEOUT_MS,
@@ -901,6 +912,13 @@ async function fetchVodPlaylist(target, base, secret) {
   const mediaUrl = new URL(target);
   const adRule = m3u8AdRule(mediaUrl);
   if (adRule) body = filterM3u8(body, mediaUrl, adRule);
+  return body;
+}
+
+function buildVodPlaylist(body, target, base, secret) {
+  const cacheKey = `${base}|${target}`;
+  const cached = VOD_PLAYLIST_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.ts < VOD_PLAYLIST_TTL) return cached.text;
   const rewritten = rewriteVodPlaylist(body, base, secret, target);
   VOD_PLAYLIST_CACHE.set(cacheKey, { text: rewritten, ts: Date.now() });
   if (VOD_PLAYLIST_CACHE.size > 8) {
@@ -908,6 +926,54 @@ async function fetchVodPlaylist(target, base, secret) {
     VOD_PLAYLIST_CACHE.delete(oldest);
   }
   return rewritten;
+}
+
+// 清单内的分片主办是否对浏览器直连友好（与 /vod-seg 的判定保持一致）。
+function playlistHasDirectSegments(body, target) {
+  let base;
+  try { base = new URL(target); } catch { return false; }
+  for (const raw of String(body || '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    try {
+      const seg = new URL(line, base);
+      return vodSegDirectAllowed(seg.toString());
+    } catch { return false; }
+  }
+  return false;
+}
+
+async function fetchVodPlaylist(target, base, secret) {
+  const cacheKey = `${base}|${target}`;
+  const cached = VOD_PLAYLIST_CACHE.get(cacheKey);
+  if (cached && Date.now() - cached.ts < VOD_PLAYLIST_TTL) return cached.text;
+  const body = await fetchVodPlaylistBody(target);
+  return buildVodPlaylist(body, target, base, secret);
+}
+
+// 依次尝试主线路与同一集的备用线路：优先选分片可直连 CDN 的那条，避免默认线路分片
+// 需要上游 Referer（浏览器直连会 403）或中转太慢导致「片源暂时不可用」。
+async function fetchVodPlaylistPreferDirect(targets, base, secret) {
+  const ordered = [];
+  for (const raw of targets || []) {
+    const target = String(raw || '').trim();
+    if (target && !ordered.includes(target)) ordered.push(target);
+  }
+  let fallback = null;
+  let lastError = null;
+  for (const target of ordered.slice(0, 6)) {
+    let body;
+    try {
+      body = await fetchVodPlaylistBody(target);
+    } catch (error) {
+      lastError = error;
+      continue;
+    }
+    if (playlistHasDirectSegments(body, target)) return buildVodPlaylist(body, target, base, secret);
+    if (!fallback) fallback = { target, body };
+  }
+  if (fallback) return buildVodPlaylist(fallback.body, fallback.target, base, secret);
+  throw lastError || Object.assign(new Error('media playlist unavailable'), { status: 502 });
 }
 
 // signTarget 可选：提供时给每个分片地址追加 &sig=，/live-seg 侧据此校验。
@@ -2323,15 +2389,29 @@ async function refreshPlayback(key, id, seq) {
   const row = await detailForPlay(id);
   // 厂长/暴风均为直链媒体（m3u8），无需回放页 HTML 解析。
   // 分组顺序与详情展示一致（自身源在前、跨源对位在后），p 序号才不会错位。
-  const episodes = (await playGroupsFor(row)).flat();
+  const groups = await playGroupsFor(row);
+  const episodes = groups.flat();
   const ep = episodes[seq];
   if (!ep) {
     const error = new Error(isCzId(id) ? 'episode not found' : '该影片暂无可播线路');
     error.status = 404;
     throw error;
   }
+  // 找出该集在其他线路里的对应地址（同一集序），主线路分片不可直连时用于自动回退。
+  let localIndex = seq;
+  let groupIndex = 0;
+  for (let i = 0; i < groups.length; i += 1) {
+    if (localIndex < groups[i].length) { groupIndex = i; break; }
+    localIndex -= groups[i].length;
+  }
+  const alternates = groups
+    .filter((_, i) => i !== groupIndex)
+    .map((g) => g[Math.min(localIndex, g.length - 1)])
+    .filter(Boolean)
+    .map((item) => item.url)
+    .filter(Boolean);
   const media = new URL(ep.url);
-  const value = { media, name: ep.name };
+  const value = { media, name: ep.name, alternates };
   PLAY_URL_CACHE.set(key, { value, ts: Date.now() });
   if (PLAY_URL_CACHE.size > 2000) {
     for (const [k, v] of PLAY_URL_CACHE) {
@@ -5158,7 +5238,7 @@ async function handleRequest(req, res) {
     }
     const secret = await liveSegSecret();
     try {
-      const text = await fetchVodPlaylist(resolved.media.toString(), base, secret);
+      const text = await fetchVodPlaylistPreferDirect([resolved.media.toString(), ...(resolved.alternates || [])], base, secret);
       res.writeHead(200, {
         'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
         'Content-Length': Buffer.byteLength(text),
@@ -5196,15 +5276,15 @@ async function handleRequest(req, res) {
     // 分片直接 302 到上游媒体 CDN：浏览器/播放器用自己的网络就近下载，
     // 不再经 Worker 中转（中转单分片实测 20–40 秒，超过 hls.js 分片超时导致「片源暂时不可用」）。
     // 广告分片已在清单改写阶段（m3u8AdRule/filterM3u8）过滤掉；分片令牌由本站签发，无法被伪造为任意地址。
-    if (p === '/vod-seg') {
+    if (p === '/vod-seg' && vodSegDirectAllowed(target)) {
       res.writeHead(302, { Location: target, 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
       res.end();
       return;
     }
     const r = await httpGetText(target, {
       headers: vodUpstreamHeaders(target),
-      timeout: 20000,
-      deadline: Date.now() + 20000,
+      timeout: 45000,
+      deadline: Date.now() + 45000,
       followRedirects: true,
       redirectAllowed: (next) => vodUrlAllowed(next.toString()),
     });
@@ -5276,7 +5356,7 @@ async function handleRequest(req, res) {
     // 403/429 限流时仍自动 302 直连兜底，可播性优先。
     const secret = await liveSegSecret();
     try {
-      const text = await fetchVodPlaylist(media.toString(), base, secret);
+      const text = await fetchVodPlaylistPreferDirect([media.toString(), ...(resolved.alternates || [])], base, secret);
       res.writeHead(200, {
         'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
         'Content-Length': Buffer.byteLength(text),
