@@ -976,6 +976,17 @@ async function fetchVodPlaylistPreferDirect(targets, base, secret) {
   throw lastError || Object.assign(new Error('media playlist unavailable'), { status: 502 });
 }
 
+// 点播清单输出：压缩交给统一的 writeBody（Workers 由 Cloudflare 边缘自动 gzip，Node 本地 gzipSync），
+// 避免在 Worker 内再压缩一次造成双重 gzip；Cache-Control 允许浏览器私缓存 2 分钟，
+// 配合详情页预取，点击播放时清单可直接命中浏览器缓存。
+function sendVodPlaylist(res, req, text) {
+  writeBody(res, 200, {
+    'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
+    'Cache-Control': 'private, max-age=120',
+    'Access-Control-Allow-Origin': '*',
+  }, Buffer.from(String(text), 'utf8'));
+}
+
 // signTarget 可选：提供时给每个分片地址追加 &sig=，/live-seg 侧据此校验。
 function rewriteM3u8Segments(text, base, manifestUrl, signTarget) {
   const manifest = new URL(manifestUrl);
@@ -5239,13 +5250,7 @@ async function handleRequest(req, res) {
     const secret = await liveSegSecret();
     try {
       const text = await fetchVodPlaylistPreferDirect([resolved.media.toString(), ...(resolved.alternates || [])], base, secret);
-      res.writeHead(200, {
-        'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
-        'Content-Length': Buffer.byteLength(text),
-        'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*',
-      });
-      res.end(text);
+      await sendVodPlaylist(res, req, text);
     } catch (error) {
       sendJson(res, (error && error.status) || 502, { ok: false, error: String((error && error.message) || error) });
     }
@@ -5261,13 +5266,7 @@ async function handleRequest(req, res) {
     if (p === '/vod-pl') {
       try {
         const text = await fetchVodPlaylist(target, base, secret);
-        res.writeHead(200, {
-          'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
-          'Content-Length': Buffer.byteLength(text),
-          'Cache-Control': 'no-store',
-          'Access-Control-Allow-Origin': '*',
-        });
-        res.end(text);
+        await sendVodPlaylist(res, req, text);
       } catch (error) {
         sendJson(res, (error && error.status) || 502, { ok: false, error: String((error && error.message) || error) });
       }
@@ -5357,13 +5356,7 @@ async function handleRequest(req, res) {
     const secret = await liveSegSecret();
     try {
       const text = await fetchVodPlaylistPreferDirect([media.toString(), ...(resolved.alternates || [])], base, secret);
-      res.writeHead(200, {
-        'Content-Type': 'application/vnd.apple.mpegurl; charset=utf-8',
-        'Content-Length': Buffer.byteLength(text),
-        'Cache-Control': 'no-store',
-        'Access-Control-Allow-Origin': '*',
-      });
-      res.end(text);
+      await sendVodPlaylist(res, req, text);
     } catch (error) {
       fail(error.status || 502, error);
     }

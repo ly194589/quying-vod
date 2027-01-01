@@ -138,6 +138,6 @@ test('存储层绑定/冲突/解绑全链路（SQLite 实测）', async () => {
 });
 
 test('静态资源版本串随前端改动更新', () => {
-  assert.match(index, /app\.js\?v=20270101g/);
-  assert.match(index, /styles\.css\?v=20270101g/);
+  assert.match(index, /app\.js\?v=20270101h/);
+  assert.match(index, /styles\.css\?v=20270101h/);
 });

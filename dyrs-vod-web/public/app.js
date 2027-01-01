@@ -1167,25 +1167,12 @@
     }
     modalCard.appendChild(playWrap);
 
-    // 预加载：在用户点击集数前，提前解析前几集地址并写入服务端短时缓存（PLAY_URL_CACHE，30 分钟）。
-    // 点击播放时缓存已命中，避免首次回源 fetchCzDetail 的 4-16s 等待；错误静默忽略，不阻塞 UI。
-    const preloading = new Set();
-    const preload = (id, p) => {
-      const k = `${id}:${p}`;
-      if (preloading.has(k)) return;
-      preloading.add(k);
-      api(`/resolve?id=${encodeURIComponent(id)}&p=${p}`).catch(() => {}).finally(() => preloading.delete(k));
-    };
-    let preloadCount = 0;
-    for (const s of sources) {
-      if (preloadCount >= 2) break;
-      for (const ep of s.episodes.slice(0, 3)) {
-        const m = ep.url.match(/[?&]id=([^&]+)&p=(\d+)/);
-        if (!m) continue;
-        preload(decodeURIComponent(m[1]), Number(m[2]));
-        preloadCount += 1;
-        if (preloadCount >= 6) break;
-      }
+    // 预取第一集清单：打开详情后后台请求 /watch.m3u8，同时预热服务端解析/清单缓存与浏览器私缓存，
+    // 用户点击播放时清单直接命中，省掉首次 8-12 秒的实时解析等待。只预取第一集，避免浪费流量。
+    const firstEp = sources[0] && sources[0].episodes && sources[0].episodes[0];
+    const firstWatch = firstEp && vodWatchUrl(firstEp.url);
+    if (firstWatch && /^(https?:)?\//i.test(firstWatch)) {
+      fetch(firstWatch, { credentials: 'same-origin' }).then((r) => (r.ok ? r.arrayBuffer() : null)).catch(() => {});
     }
   }
 
